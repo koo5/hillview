@@ -2,7 +2,7 @@ import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
 import { recreateTestUsers, loginAsTestUser } from './helpers/testUsers';
 import { uploadPhoto, testPhotos } from './helpers/photoUpload';
-import { createMockMapillaryData, setupMockMapillaryData, clearMockMapillaryData } from './helpers/mapillaryMocks';
+import { createMockMapillaryData, setupMockMapillaryData } from './helpers/mapillaryMocks';
 import { configureSources } from './helpers/sourceHelpers';
 import { setMapLocation } from './helpers/mapSetup';
 
@@ -104,7 +104,6 @@ test.describe('Photo actions menu — link semantics', () => {
 	test('Mapillary photo: captured-at item links to mapillary.com, not /photo/<uid>', async ({ page }) => {
 		// Seed 15 mock Mapillary photos at a known point and pin the map there,
 		// then enable only the Mapillary source so the front photo is Mapillary.
-		await clearMockMapillaryData(page);
 		const centerLat = 50.114;
 		const centerLng = 14.523;
 		const mockData = createMockMapillaryData(centerLat, centerLng);
@@ -136,7 +135,5 @@ test.describe('Photo actions menu — link semantics', () => {
 		await expect(item).toHaveJSProperty('tagName', 'A');
 		const href = await item.getAttribute('href');
 		expect(href).toMatch(/^https:\/\/www\.mapillary\.com\/app\/\?pKey=/);
-
-		await clearMockMapillaryData(page);
 	});
 });

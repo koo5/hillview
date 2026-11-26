@@ -7,7 +7,6 @@ import { collectErrors } from './helpers/consoleLogging';
 import {
   createMockMapillaryData,
   setMockMapillaryData,
-  clearMockMapillaryData,
 } from './helpers/mapillaryMocks';
 import { BACKEND_URL } from './helpers/adminAuth';
 
@@ -102,8 +101,6 @@ test.describe('Photo UID Functionality', () => {
       await expect(mapillaryButton).toHaveClass(/active/);
 
       expect(errors.length, `Found errors: ${errors.join(', ')}`).toBe(0);
-
-      await clearMockMapillaryData(page);
     });
 
     test('should enable hillview source when hillview photo uid is in URL', async ({ page }) => {

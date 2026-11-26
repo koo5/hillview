@@ -1,14 +1,12 @@
 import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
 import { configureSources } from './helpers/sourceHelpers';
-import { setupDefaultMockMapillaryData, clearMockMapillaryData } from './helpers/mapillaryMocks';
+import { setupDefaultMockMapillaryData } from './helpers/mapillaryMocks';
 import { setMapLocation } from './helpers/mapSetup';
 
 test.describe('Photo Loading and Display', () => {
   test.beforeEach(async ({ page }) => {
-    // Clear any existing mock data first
-    await clearMockMapillaryData(page);
-
+    // The page fixture has already reset the Mapillary mock to zero photos.
     // Navigate to the main page
     await page.goto('/');
 

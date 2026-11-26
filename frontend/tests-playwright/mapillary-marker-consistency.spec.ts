@@ -2,8 +2,7 @@ import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
 import {
   createMockMapillaryData,
-  setupMockMapillaryData,
-  clearMockMapillaryData
+  setupMockMapillaryData
 } from './helpers/mapillaryMocks';
 import { configureSources } from './helpers/sourceHelpers';
 import { setMapLocation } from './helpers/mapSetup';
@@ -46,18 +45,11 @@ async function getCurrentMapBounds(page: any) {
 test.describe.configure({ mode: 'serial' });
 test.describe('Mapillary Marker Consistency', () => {
   test.beforeEach(async ({ page }) => {
-    // Clear any existing mock data
-    await clearMockMapillaryData(page);
-
+    // The page fixture has already reset the Mapillary mock to zero photos.
     // Navigate to the app
     await page.goto('/');
     await page.waitForSelector('.leaflet-container', { timeout: T(10000) });
     await page.waitForSelector('.source-buttons-group', { timeout: T(5000) });
-  });
-
-  test.afterEach(async ({ page }) => {
-    // Clean up mock data
-    await clearMockMapillaryData(page);
   });
 
   test('should consistently render all 15 mocked Mapillary markers', async ({ page }) => {

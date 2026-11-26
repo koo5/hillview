@@ -1,7 +1,7 @@
 import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
 import { configureSources, ensureHunterMode } from './helpers/sourceHelpers';
-import { createMockMapillaryData, setupMockMapillaryData, clearMockMapillaryData } from './helpers/mapillaryMocks';
+import { createMockMapillaryData, setupMockMapillaryData, setMockMapillaryData } from './helpers/mapillaryMocks';
 import { setMapLocation } from './helpers/mapSetup';
 
 
@@ -30,6 +30,14 @@ test.describe('Source Buttons Toggle', () => {
     page.on('pageerror', (error) => {
       console.log(`[BROWSER ERROR] ${error.message}`);
     });
+
+    // Seed mock photos at Prague. This test used to pan to Times Square and
+    // take whatever the REAL Mapillary API had there: 0 photos when an earlier
+    // spec had left a mock set, a full gallery otherwise. No reload needed:
+    // the Mapillary source is not on yet, and the page fixture emptied the
+    // Mapillary cache.
+    const center = { lat: 50.0755, lng: 14.4378 };
+    await setMockMapillaryData(page, createMockMapillaryData(center.lat, center.lng, 15));
 
     // Wait for initial setup
     await page.waitForTimeout(2000);
@@ -81,58 +89,24 @@ test.describe('Source Buttons Toggle', () => {
     await expect(hillviewButton).not.toHaveClass(/active/);
     //await expect(deviceButton).not.toHaveClass(/active/);
 
-    // Pan to a known location with Mapillary photos (Times Square, NYC)
-    await setMapLocation(page, 40.7580, -73.9855, 18, 'Times Square');
+    // Go to the seeded photos
+    await setMapLocation(page, center.lat, center.lng, 18, 'Prague city center');
 
-    await page.waitForTimeout(2000);
-    console.log('🢄⏳ Waiting for Mapillary photos to load and display...');
-
-    // Wait longer for Mapillary photos to potentially load
-    await page.waitForTimeout(10000);
-
-    // Look for the main photo element with data attribute. Scope to the front
-    // one: with real Mapillary data at Times Square the gallery also renders
-    // left/right neighbours, and the bare testid is a strict-mode violation
-    // on 3 elements (chromium, 2026-11-20).
+    // The gallery renders left/front/right; read the front one
     const mainPhoto = page.locator('[data-testid="main-photo"].front');
+    await mainPhoto.waitFor({ state: 'visible', timeout: T(30000) });
 
-    // Check if a photo is displayed and has Mapillary data
-    if (await mainPhoto.isVisible()) {
-      console.log('🢄📸 Main photo is visible');
+    const photoData = JSON.parse((await mainPhoto.getAttribute('data-photo'))!);
+    console.log('🢄📊 Photo data:', {
+      id: photoData.id,
+      source_type: photoData.source_type,
+      source_id: photoData.source?.id
+    });
 
-      // Get the photo data from the data attribute (this will always exist)
-      const photoDataStr = await mainPhoto.getAttribute('data-photo');
-      const photoData = JSON.parse(photoDataStr!);
-
-      console.log('🢄📊 Photo data:', {
-        id: photoData.id,
-        source_type: photoData.source_type,
-        source_id: photoData.source?.id
-      });
-
-      // Verify this is a Mapillary photo (check source.id for streaming sources)
-      const sourceId = photoData.source?.id || photoData.source_type;
-      expect(sourceId, 'Expected photo to be from Mapillary source').toBe('mapillary');
-      console.log('🢄✅ Confirmed photo is from Mapillary source');
-
-    } else {
-      console.log('🢄❌ No main photo visible after enabling Mapillary');
-
-      // The issue is that Mapillary photos are loaded but not being displayed as the front photo
-      // This suggests the photo worker doesn't handle Mapillary type, or the photo navigation
-      // system isn't finding Mapillary photos to display
-
-      console.log('🢄🔍 The logs show Mapillary photos are loaded (count: 5) but not displayed');
-      console.log('🢄🔍 Issue: Worker shows "Unknown source type: mapillary"');
-
-      // For now, let's verify that the Mapillary toggle functionality works correctly
-      // even if photos aren't displayed due to the worker integration issue
-      console.log('🢄✅ Source toggle functionality works - Mapillary enabled and photos loaded');
-      console.log('🢄⚠️  Display integration needs work - photos not shown in UI');
-
-      // Pass the test since the core functionality (source toggling) works
-      expect(true, 'Source toggle works, but photo display needs integration work').toBe(true);
-    }
+    // Verify this is a Mapillary photo (check source.id for streaming sources)
+    const sourceId = photoData.source?.id || photoData.source_type;
+    expect(sourceId, 'Expected photo to be from Mapillary source').toBe('mapillary');
+    expect(photoData.id, 'Expected one of the seeded mock photos').toMatch(/^mock_mapillary_/);
   });
 
   test('should toggle sources independently', async ({ page }) => {
