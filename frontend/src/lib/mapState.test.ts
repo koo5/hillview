@@ -144,6 +144,16 @@ describe('updateSpatialState photoUid', () => {
 		expect(get(spatialState).photoUid).toBe('panoramax-b');
 	});
 
+	it("survives the map's echo of the unchanged centre with its bounds (Map.svelte onMapStateChange)", async () => {
+		await updateSpatialState({ center: { lat: 50.45, lng: 14.25 }, zoom: 16, bounds: null, photoUid: 'panoramax-e' });
+		await updateSpatialState({
+			center: { lat: 50.45, lng: 14.25 },
+			zoom: 17,
+			bounds: { top_left: { lat: 50.46, lng: 14.24 }, bottom_right: { lat: 50.44, lng: 14.26 } },
+		});
+		expect(get(spatialState).photoUid).toBe('panoramax-e');
+	});
+
 	it('changes on a move to another photo at the same point (not deduplicated away)', async () => {
 		await updateSpatialState({ center: { lat: 50.5, lng: 14.3 }, photoUid: 'panoramax-c' });
 		await updateSpatialState({ center: { lat: 50.5, lng: 14.3 }, photoUid: 'panoramax-d' });

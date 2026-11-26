@@ -412,8 +412,11 @@ export function setElectedLocationSource(source: 'android' | 'manual'): void {
 export async function updateSpatialState(updates: Partial<SpatialState>, source: 'gps' | 'map' = 'map', setTimestamp: boolean = true) {
 	if (doLog) console.log(`Spatial: updateSpatialState called with updates ${JSON.stringify(updates)} from source ${source}, setTimestamp=${setTimestamp}`);
 	let old = get(spatialState);
-	// a move of the centre that names no photo is no longer that photo's position
-	const photoUid = updates.center && !updates.photoUid ? undefined : (updates.photoUid ?? old.photoUid);
+	// a move of the centre that names no photo is no longer that photo's position. Only a real move: the map echoes
+	// its unchanged centre with every bounds/zoom report (Map.svelte onMapStateChange), e.g. right after a pick's fly
+	const centerMoved = updates.center !== undefined &&
+		(updates.center.lat !== old.center.lat || updates.center.lng !== old.center.lng);
+	const photoUid = centerMoved && !updates.photoUid ? undefined : (updates.photoUid ?? old.photoUid);
 	// Compare without `ts` so dedup still works when only the timestamp would change.
 	const {ts: _oldTs, ...oldNoTs} = old;
 	const {ts: _updTs, ...updatesNoTs} = updates;
