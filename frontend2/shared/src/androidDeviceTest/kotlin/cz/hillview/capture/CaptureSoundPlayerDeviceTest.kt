@@ -3,9 +3,12 @@ package cz.hillview.capture
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cz.hillview.settings.SoundChannel
+import org.junit.Assume.assumeTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.test.assertTrue
@@ -21,6 +24,20 @@ class CaptureSoundPlayerDeviceTest {
 
     private val audio = InstrumentationRegistry.getInstrumentation().targetContext
         .getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    /**
+     * The platform's list of active players is API 26; the module's minSdk is
+     * 24, where calling it throws NoSuchMethodError. An assumption rather than
+     * @SdkSuppress, like the capability gaps elsewhere in this suite: the run
+     * reports these as skipped, with the reason, instead of omitting them.
+     */
+    @Before
+    fun needsThePlaybackConfigurationList() {
+        assumeTrue(
+            "AudioManager.getActivePlaybackConfigurations() needs API 26",
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O,
+        )
+    }
 
     private fun playingUsages(): Set<Int> =
         audio.activePlaybackConfigurations.map { it.audioAttributes.usage }.toSet()
