@@ -85,6 +85,46 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 
 	export let update_url = false;
 
+	// The URL's lat/lon/zoom, parsed once while this component's script runs,
+	// i.e. before <LeafletMap> mounts and builds the map from
+	// options.center/zoom (= $spatialState). Writing them into the store here
+	// makes Leaflet START at the link's position. afterInit used to setView
+	// there ~200ms after the map existed, which threw away a pan or zoom the
+	// visitor finished in between, and any test's setMapLocation (photo-loading,
+	// source-buttons, 2026-11-19). Same move as Main.svelte's early activity
+	// pick. A direct store write, like the bounds reset in onDestroy: the
+	// timestamped, Tauri-mirrored updateSpatialState still happens at the end
+	// of afterInit, with wherever the map really is by then.
+	const urlPosition = ((): { center: LatLng | null; zoom: number | null } => {
+		if (typeof window === 'undefined') return { center: null, zoom: null };
+		const params = new URLSearchParams(window.location.search);
+		const num = (key: string) => {
+			const raw = params.get(key);
+			const n = raw === null || raw === '' ? NaN : Number(raw);
+			return Number.isFinite(n) ? n : null;
+		};
+		const lat = num('lat');
+		const lon = num('lon');
+		return {
+			center: lat !== null && lon !== null ? new LatLng(lat, lon) : null,
+			zoom: num('zoom')
+		};
+	})();
+	if (urlPosition.center !== null || urlPosition.zoom !== null) {
+		spatialState.update(s => {
+			const center = urlPosition.center ?? s.center;
+			// As updateSpatialState does: a centre that moved is no longer the
+			// stored photo's position.
+			const moved = center.lat !== s.center.lat || center.lng !== s.center.lng;
+			return {
+				...s,
+				center,
+				zoom: urlPosition.zoom ?? s.zoom,
+				photoUid: moved ? undefined : s.photoUid
+			};
+		});
+	}
+
 	// Search is a manual move, just like a pan: stop GPS following before
 	// writing the shared state so the next fix cannot pull the map back.
 	export function showPlace(place: PlaceResult) {
@@ -312,9 +352,6 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		await tick();
 
 		const urlParams = new URLSearchParams(window.location.search);
-		const lat = urlParams.get('lat');
-		const lon = urlParams.get('lon');
-		const zoom = urlParams.get('zoom');
 		const bearingParam = urlParams.get('bearing');
 		const photoParam = urlParams.get('photo');
 
@@ -327,32 +364,40 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 			range: oldState.range,
 			source: oldState.source
 		};
-		let positionChanged = false;
+		const positionChanged = urlPosition.center !== null || urlPosition.zoom !== null;
 
-		if (lat && lon) {
-			//console.log('🢄Setting position to', lat, lon, 'from URL');
-			p.center = new LatLng(parseFloat(lat), parseFloat(lon));
-			positionChanged = true;
+		//console.log('🢄Setting position to', lat, lon, 'from URL');
+		//console.log('🢄Setting zoom to', zoom, 'from URL');
+
+		// Leaflet was created at the URL position (see urlPosition), so there
+		// is nothing to move. Read the map back instead of setView-ing to the
+		// URL: this runs ~200ms after the map exists, and a pan or zoom the
+		// visitor finished in that window used to be thrown away.
+		if (map) {
+			const here = map.getCenter();
+			p.zoom = map.getZoom();
+			// Unmoved, Leaflet still hands the centre back re-derived from pixels
+			// (50.0755 → 50.075499104933044) once the invalidateSize above has
+			// shifted the view, and every later report would write that into the
+			// link. Keep the exact value unless the map really moved, i.e. by a
+			// pixel or more, and hand it back to Leaflet too. It has to be
+			// `reset: true`: a plain setView this close is a zero-pixel panBy,
+			// which leaves Leaflet's stored centre alone, and its moveend then
+			// reports the pixel-derived one over ours (onMapStateChange writes
+			// after a tick). _resetView stores the exact centre, so getCenter()
+			// and every later report return it. Within a pixel, so nothing
+			// visibly moves and no pan of the visitor's is undone.
+			const asked = urlPosition.center ?? p.center;
+			const moved = map.project(here, p.zoom).distanceTo(map.project(asked, p.zoom)) >= 1;
+			if (moved) {
+				p.center = here;
+			} else {
+				p.center = new LatLng(asked.lat, asked.lng);
+				map.setView(p.center, p.zoom, { reset: true });
+			}
 		}
 
-		if (zoom) {
-			//console.log('🢄Setting zoom to', zoom, 'from URL');
-			p.zoom = parseFloat(zoom);
-			positionChanged = true;
-		}
-
-		// Move the map FIRST if position changed from URL params
-		if (positionChanged && map) {
-			map.setView(p.center, p.zoom, { animate: false });
-			// Wait for the map to settle before getting bounds
-			await new Promise<void>(resolve => {
-				map.once('moveend', () => resolve());
-				// Fallback timeout in case moveend doesn't fire
-				setTimeout(resolve, 100);
-			});
-		}
-
-		// Now get bounds AFTER the map has moved
+		// Now get bounds from where the map actually is
 		let bounds = map.getBounds();
 		//console.log('🢄Leaflet bounds after move:', JSON.stringify(bounds));
 		if (bounds == null || bounds.getNorthWest().lat === bounds.getSouthEast().lat || bounds.getNorthWest().lng === bounds.getSouthEast().lng) {
@@ -439,7 +484,10 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		// after the pendingZoomView.set above — the probe's pan decision reads
 		// that store, and a fast localhost response could otherwise beat it.
 		if (photoUid) {
-			void verifyUrlRequestedPhoto(photoUid, p.center.lat, p.center.lng);
+			// The URL's own coordinates: the probe asks whether the photo has
+			// moved away from them, and whether the visitor is still there.
+			const asked = urlPosition.center ?? p.center;
+			void verifyUrlRequestedPhoto(photoUid, asked.lat, asked.lng);
 		}
 
 		setTimeout(() => {
