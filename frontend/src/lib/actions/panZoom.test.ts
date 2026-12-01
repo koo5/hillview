@@ -23,10 +23,9 @@ describe('panZoom action', () => {
 
 	beforeEach(() => {
 		node = document.createElement('div');
-		// getBoundingClientRect is needed by wheel handler
 		node.getBoundingClientRect = () => ({
-			x: 0, y: 0, width: 400, height: 300,
-			top: 0, left: 0, right: 400, bottom: 300,
+			x: 30, y: 40, width: 400, height: 300,
+			top: 40, left: 30, right: 430, bottom: 340,
 			toJSON: () => {},
 		});
 		document.body.appendChild(node);
@@ -162,6 +161,127 @@ describe('panZoom action', () => {
 			expect(lastState.translateY).toBe(0);
 			action.destroy();
 		});
+	});
+
+	describe('desktop pinch promotion', () => {
+		function wheel(deltaY: number, ctrlKey = true) {
+			// happy-dom's WheelEvent omits the inherited MouseEvent fields.
+			const event = Object.assign(
+				new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true }),
+				{ ctrlKey, clientX: 230, clientY: 190 },
+			);
+			node.dispatchEvent(event);
+			return event;
+		}
+
+		function gesture(type: string, scale: number) {
+			const event = Object.assign(new MouseEvent(type, {
+				clientX: 200, clientY: 150, bubbles: true, cancelable: true,
+			}), { scale });
+			node.dispatchEvent(event);
+			return event;
+		}
+
+		function withFakeTimers(run: () => void) {
+			return () => {
+				vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+				try {
+					run();
+				} finally {
+					vi.useRealTimers();
+				}
+			};
+		}
+
+		it('previews Ctrl+wheel around the cursor and promotes once after the last update', withFakeTimers(() => {
+			const onPinchEnd = vi.fn();
+			const action = createAction({ isEmbedded: true, onPinchEnd });
+			expect(wheel(-10).defaultPrevented).toBe(true);
+			vi.advanceTimersByTime(100);
+			wheel(-10);
+			expect(lastState.scale).toBeCloseTo(Math.exp(0.2));
+			expect(lastState.translateX).toBeCloseTo(200 * (1 - lastState.scale));
+			vi.advanceTimersByTime(100);
+			expect(onPinchEnd).not.toHaveBeenCalled();
+			vi.runAllTimers();
+			expect(onPinchEnd).toHaveBeenCalledTimes(1);
+			action.destroy();
+		}));
+
+		it('snaps back when a Ctrl+wheel pinch returns to its starting scale', withFakeTimers(() => {
+			const onPinchEnd = vi.fn();
+			const action = createAction({ isEmbedded: true, onPinchEnd });
+			wheel(-20);
+			wheel(20);
+			vi.runAllTimers();
+			expect(lastState).toEqual({ scale: 1, translateX: 0, translateY: 0 });
+			expect(onPinchEnd).not.toHaveBeenCalled();
+			action.destroy();
+		}));
+
+		it('keeps ordinary wheel zoom inline', withFakeTimers(() => {
+			const onPinchEnd = vi.fn();
+			const action = createAction({ isEmbedded: true, onPinchEnd });
+			wheel(-100, false);
+			wheel(-100, false);
+			vi.runAllTimers();
+			expect(lastState.scale).toBeCloseTo(1.21);
+			expect(onPinchEnd).not.toHaveBeenCalled();
+			action.destroy();
+		}));
+
+		it('cancels a pending pinch when the photo leaves the front slot', withFakeTimers(() => {
+			const onPinchEnd = vi.fn();
+			const action = createAction({ isEmbedded: true, onPinchEnd });
+			wheel(-20);
+			action.update({ isEmbedded: true, onUpdate: vi.fn() });
+			expect(wheel(-20).defaultPrevented).toBe(false);
+			vi.runAllTimers();
+			expect(lastState.scale).toBe(1);
+			expect(onPinchEnd).not.toHaveBeenCalled();
+			action.destroy();
+		}));
+
+		it('cancels a pending pinch on destroy', withFakeTimers(() => {
+			const onPinchEnd = vi.fn();
+			const action = createAction({ isEmbedded: true, onPinchEnd });
+			wheel(-20);
+			action.destroy();
+			vi.runAllTimers();
+			expect(onPinchEnd).not.toHaveBeenCalled();
+		}));
+
+		it('uses Safari’s cumulative scale and promotes on gestureend', () => {
+			const onPinchEnd = vi.fn();
+			const action = createAction({ isEmbedded: true, onPinchEnd });
+			expect(gesture('gesturestart', 1).defaultPrevented).toBe(true);
+			gesture('gesturechange', 1.1);
+			gesture('gesturechange', 1.3);
+			expect(lastState.scale).toBeCloseTo(1.3);
+			expect(onPinchEnd).not.toHaveBeenCalled();
+			gesture('gestureend', 1.3);
+			expect(onPinchEnd).toHaveBeenCalledTimes(1);
+			action.destroy();
+		});
+
+		it('lets touch own a touchscreen pinch and accepts trackpad input after cancellation', withFakeTimers(() => {
+			const onPinchEnd = vi.fn();
+			const action = createAction({ isEmbedded: true, onPinchEnd });
+			node.dispatchEvent(Object.assign(new Event('touchstart'), {
+				touches: [{ clientX: 100, clientY: 100 }, { clientX: 200, clientY: 100 }],
+			}));
+			expect(gesture('gesturestart', 1).defaultPrevented).toBe(false);
+			gesture('gesturechange', 1.5);
+			gesture('gestureend', 1.5);
+			expect(lastState.scale).toBe(1);
+			expect(onPinchEnd).not.toHaveBeenCalled();
+
+			node.dispatchEvent(new Event('touchcancel'));
+			wheel(-20);
+			vi.runAllTimers();
+			expect(onPinchEnd).toHaveBeenCalledTimes(1);
+			action.destroy();
+		}));
 	});
 
 	describe('constrainPan', () => {
