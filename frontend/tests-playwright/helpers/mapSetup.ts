@@ -1,7 +1,17 @@
+import type { Page } from '@playwright/test';
 import { T } from './timeouts';
 /**
  * Shared utilities for Leaflet map interaction in Playwright tests
  */
+
+/** Use with `serviceWorkers: 'block'` so Playwright can route tiles across reloads. */
+export async function mockDefaultMapTiles(page: Page): Promise<void> {
+  await page.route('https://tiles4.ueueeu.eu/tile/**', route => route.fulfill({
+    contentType: 'image/png',
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+  }));
+}
 
 /**
  * Set the map view programmatically by finding the Leaflet map instance.

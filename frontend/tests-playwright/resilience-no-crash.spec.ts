@@ -11,6 +11,7 @@ import { test, expect } from './fixtures';
 import { loginAsTestUser } from './helpers/testUsers';
 import { armFault, clearFaults } from './helpers/debugFaults';
 import { isUnexpectedError } from './helpers/consoleLogging';
+import { mockDefaultMapTiles } from './helpers/mapSetup';
 
 test.describe('Resilience: no uncaught errors under endpoint chaos', () => {
     // Keep tile requests routable across navigations; this test exercises API
@@ -25,11 +26,7 @@ test.describe('Resilience: no uncaught errors under endpoint chaos', () => {
         // External tile availability must not decide whether API chaos crashed
         // the app. Fulfil tiles locally rather than ignoring CORS errors, which
         // could hide a real failure on one of the endpoints under test.
-        await page.route('https://tiles4.ueueeu.eu/tile/**', route => route.fulfill({
-            contentType: 'image/png',
-            headers: { 'Access-Control-Allow-Origin': '*' },
-            body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
-        }));
+        await mockDefaultMapTiles(page);
 
         const uncaught: string[] = [];
         const consoleErrors: string[] = [];
