@@ -11,13 +11,23 @@ import { test, expect } from './fixtures';
 import { loginAsTestUser } from './helpers/testUsers';
 import { armFault, clearFaults } from './helpers/debugFaults';
 import { isUnexpectedError } from './helpers/consoleLogging';
+import { mockDefaultMapTiles } from './helpers/mapSetup';
 
 test.describe('Resilience: no uncaught errors under endpoint chaos', () => {
+    // Keep tile requests routable across navigations; this test exercises API
+    // recovery and does not depend on the service worker's tile fallback.
+    test.use({ serviceWorkers: 'block' });
+
     test.afterEach(async () => {
         await clearFaults();
     });
 
     test('faulting auth/profile/photo/stream endpoints does not crash the app', async ({ page, testUsers }) => {
+        // External tile availability must not decide whether API chaos crashed
+        // the app. Fulfil tiles locally rather than ignoring CORS errors, which
+        // could hide a real failure on one of the endpoints under test.
+        await mockDefaultMapTiles(page);
+
         const uncaught: string[] = [];
         const consoleErrors: string[] = [];
         // Filter pageerrors through the same benign-error allowlist as console
@@ -46,7 +56,7 @@ test.describe('Resilience: no uncaught errors under endpoint chaos', () => {
         await clearFaults();
         await page.goto('/');
         // App should recover once faults are cleared: the map re-renders.
-        await page.locator('.leaflet-container').waitFor({ state: 'visible', timeout: T(15000) }).catch(() => {});
+        await expect(page.locator('.leaflet-container')).toBeVisible({ timeout: T(15000) });
 
         expect(uncaught, `uncaught exceptions: ${uncaught.join(' | ')}`).toHaveLength(0);
         expect(consoleErrors, `unexpected console errors: ${consoleErrors.join(' | ')}`).toHaveLength(0);

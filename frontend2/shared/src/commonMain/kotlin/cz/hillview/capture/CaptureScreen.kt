@@ -278,10 +278,13 @@ fun CaptureScreen(
     // The rung a release would commit to, as an index into INTERVAL_LADDER;
     // it survives the gesture, so a stopped run remembers its own speed.
     // repeating is the running-run flag.
-    var intervalIndex by rememberSaveable { mutableStateOf(0) }
-    // The ladder in force: the SfM rung only when opted into (Settings →
-    // SfM run). Indices below are into THIS list.
-    val ladder = remember(mapSettings.sfmRunEnabled) { intervalLadder(mapSettings.sfmRunEnabled) }
+    //var intervalIndex by rememberSaveable { mutableStateOf(0) }
+    var intervalIndex by rememberSaveable { mutableStateOf(DEFAULT_LADDER_INDEX) }
+    //// The ladder in force: the SfM rung only when opted into (Settings →
+    //// SfM run). Indices below are into THIS list.
+    //val ladder = remember(mapSettings.sfmRunEnabled) { intervalLadder(mapSettings.sfmRunEnabled) }
+    // One ladder, the SfM rung always at its foot (2026-11-09).
+    val ladder = INTERVAL_LADDER
     var repeating by rememberSaveable { mutableStateOf(false) }
     var runCount by remember { mutableStateOf(0) }
 
@@ -425,7 +428,9 @@ fun CaptureScreen(
                 locationAgeMs = photo.snapshot.locationAgeMs,
                 accuracyM = photo.snapshot.accuracyM,
                 exposureJson = photo.snapshot.exposure?.let { exposureProvenanceJson(it) },
-                pitchDeg = photo.snapshot.pitchDeg?.toDouble(),
+                // The same pose the server reads, including any at-exposure lookup.
+                // Bearing state may not have changed during a vertical sweep.
+                pitchDeg = photo.snapshot.measuredPitchDeg(),
                 altLocationJson = photo.snapshot.altLocation?.let { altLocationJson(it) },
                 attitudeJson = attitudeProvenanceJson(photo.snapshot),
                 fixJson = fixProvenanceJson(photo.snapshot),
@@ -655,6 +660,9 @@ fun CaptureScreen(
                 state = state,
                 diagnostics = mapSettings.showDiagnostics,
                 bearingMode = mapSettings.bearingMode,
+                // Only changes what an UNMEASURED pose says: with sharing off, a
+                // missing attitude costs this photo nothing worth a line of screen.
+                panoramaxShare = uploadSettings.shareToPanoramax,
                 // What a capture would stamp when it is NOT the fix: the map
                 // centre, live — while claimed over a fix, and whenever there
                 // is no fix (the table in docs/one-state.md). A blank first

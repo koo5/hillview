@@ -19,6 +19,7 @@ export function isUnexpectedError(text: string): boolean {
         'Image load error',
         'Failed to load resource',
         'net::ERR_',
+        'CORS request did not succeed',  // Firefox wording for a request that got no response at all (status null), e.g. a tile server blip; a real CORS denial reads differently ("CORS header ... missing")
         'access control checks',   // WebKit reports aborted/blocked ES-module-in-worker loads this way (dev server AND container)
         'Worker error',            // consequence of the above in SimplePhotoWorker
         'Importing a module script failed',  // WebKit: module-worker script load aborted by navigation surfaces as an unhandled rejection (chromium routes it only through worker.onerror)

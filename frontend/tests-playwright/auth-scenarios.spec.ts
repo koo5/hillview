@@ -2,6 +2,7 @@ import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
 import { loginAs, loginAsTestUser, logoutUser, recreateTestUsers } from './helpers/testUsers';
 import { collectErrors } from './helpers/consoleLogging';
+import { mockDefaultMapTiles } from './helpers/mapSetup';
 
 /**
  * Advanced authentication scenarios covering login/logout cycles,
@@ -97,6 +98,12 @@ test.describe('Auth Scenarios', () => {
   // ── Stale token handling ──
 
   test.describe('Stale token handling', () => {
+    test.use({ serviceWorkers: 'block' });
+
+    // Keep the auth console assertions independent of the tile server.
+    test.beforeEach(async ({ page }) => {
+      await mockDefaultMapTiles(page);
+    });
 
     test('reload with stale token gracefully lands on /login without console errors', async ({ page, testUsers }) => {
       const { errors } = collectErrors(page);

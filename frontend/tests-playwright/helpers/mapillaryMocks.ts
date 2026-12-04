@@ -90,23 +90,55 @@ export async function setMockMapillaryData(page: any, mockData: MockMapillaryDat
 }
 
 /**
- * Clear mock Mapillary data
+ * The state every test starts from (the `page` fixture calls this): mock ON
+ * with zero photos, and the Mapillary cache emptied. Enabling the Mapillary
+ * source then streams nothing, never real photos.
+ *
+ * "Mock off" is not a clean slate. DELETE /api/debug/mock-mapillary means
+ * "use the real API", so a test that cleared the mock used to load whatever
+ * real Mapillary had at its view, and the next spec inherited that. Tests
+ * that want photos seed on top of this with setupMockMapillaryData.
+ *
+ * The cache matters as much as the mock: the stream reads
+ * mapillary_photo_cache before the mock, so real photos cached while
+ * someone browsed the dev stack would still come through.
  */
-export async function clearMockMapillaryData(page: any) {
-  try {
-    // Clear mock data
-    const mockResponse = await page.request.delete(`${BACKEND_URL}/api/debug/mock-mapillary`);
-    if (mockResponse.status() === 200) {
-      console.log('✓ Cleared mock Mapillary data');
-    }
+export async function resetMockMapillary() {
+  const mock = await fetch(`${BACKEND_URL}/api/debug/mock-mapillary`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data: [] })
+  });
+  if (!mock.ok) throw new Error(`Failed to reset the Mapillary mock: ${mock.status}`);
 
-    // Clear database/cache to force fresh requests
-    const cacheResponse = await page.request.post(`${BACKEND_URL}/api/debug/clear-database`);
-    if (cacheResponse.status() === 200) {
-      console.log('✓ Cleared database/cache');
-    }
+  const cache = await fetch(`${BACKEND_URL}/api/mapillary/debug/cache`, { method: 'DELETE' });
+  if (!cache.ok) throw new Error(`Failed to clear the Mapillary cache: ${cache.status}`);
+}
+
+export interface MockMapillaryStatus {
+  active: boolean;
+  photos_count: number;
+  live_calls: number;
+}
+
+/** Whether a mock is active, and the backend's running count of real API calls (it only goes up). */
+export async function mockMapillaryStatus(): Promise<MockMapillaryStatus> {
+  const response = await fetch(`${BACKEND_URL}/api/debug/mock-mapillary`);
+  if (!response.ok) throw new Error(`Failed to read the Mapillary mock status: ${response.status}`);
+  return response.json();
+}
+
+/**
+ * Switch the backend back to the real Mapillary API. Only globalTeardown calls
+ * this, so the dev stack serves real photos again for manual browsing after a
+ * run. Not for tests: see resetMockMapillary.
+ */
+export async function restoreLiveMapillary() {
+  try {
+    const response = await fetch(`${BACKEND_URL}/api/debug/mock-mapillary`, { method: 'DELETE' });
+    console.log(response.ok ? '✓ Mapillary back on the real API' : `⚠ Could not restore live Mapillary: ${response.status}`);
   } catch (e) {
-    console.log('⚠ Could not clear data:', (e as Error).message);
+    console.log('⚠ Could not restore live Mapillary:', (e as Error).message);
   }
 }
 

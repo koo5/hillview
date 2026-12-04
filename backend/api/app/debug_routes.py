@@ -177,6 +177,14 @@ async def set_mock_mapillary_data(mock_data: Dict[str, Any], db: AsyncSession = 
 	}
 
 
+@router.get("/mock-mapillary")
+@debug_only
+async def get_mock_mapillary_status():
+	"""Whether a mock is active, and the running count of real Mapillary API calls."""
+	from mock_mapillary import mock_mapillary_service
+	return mock_mapillary_service.status()
+
+
 @router.delete("/mock-mapillary")
 @debug_only
 async def clear_mock_mapillary_data():

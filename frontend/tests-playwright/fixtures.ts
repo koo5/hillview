@@ -4,6 +4,7 @@ import { recreateTestUsers, type TestUserSetupResult } from './helpers/testUsers
 import { setupConsoleLogging } from './helpers/consoleLogging';
 import { trackPendingRequests } from './helpers/pendingRequests';
 import { mockPanoramaxSearch } from './helpers/panoramaxMocks';
+import { resetMockMapillary, mockMapillaryStatus } from './helpers/mapillaryMocks';
 
 /**
  * Track which spec file last triggered user recreation.
@@ -26,11 +27,29 @@ let cachedResult: TestUserSetupResult | null = null;
  *   panoramaxDefault - opt back in to the app's real default for the Panoramax
  *               source (on). Off for every test unless a spec says
  *               `test.use({ panoramaxDefault: true })`. See below.
+ *   mapillaryLive - let a test reach the real Mapillary API. Off for every
+ *               test: the backend mock is reset to zero photos before each
+ *               one, and a test that still made a real call fails. See below.
  */
-export const test = base.extend<{ testUsers: TestUserSetupResult; panoramaxDefault: boolean }>({
+export const test = base.extend<{ testUsers: TestUserSetupResult; panoramaxDefault: boolean; mapillaryLive: boolean }>({
 	panoramaxDefault: [false, { option: true }],
+	mapillaryLive: [false, { option: true }],
 
-	page: async ({ page, panoramaxDefault }, use) => {
+	page: async ({ page, panoramaxDefault, mapillaryLive }, use) => {
+		// Mapillary goes through OUR backend, so the mock lives there (unlike
+		// Panoramax below, which the photo worker fetches directly). Every test
+		// starts from "mocked, zero photos, empty cache", before its first page
+		// load: a ?photo=mapillary-... link or saved source states turn the
+		// source on during boot, and that stream must already be mocked. A test
+		// that wants photos seeds them with setupMockMapillaryData. Before this,
+		// whether a spec saw real photos depended on what the previous spec had
+		// left behind (source-buttons, 2026-11-20).
+		let liveCallsBefore = 0;
+		if (!mapillaryLive) {
+			await resetMockMapillary();
+			liveCallsBefore = (await mockMapillaryStatus()).live_calls;
+		}
+
 		// Make every fake-camera capture produce unique pixel data so the
 		// server-side duplicate-detection (MD5-based) never triggers across
 		// captures within or between tests.
@@ -152,6 +171,22 @@ export const test = base.extend<{ testUsers: TestUserSetupResult; panoramaxDefau
 		// Any retry here has to survive that, and a plain re-goto does not.
 
 		await use(page);
+
+		// The reset above only holds while the api keeps it: the mock is
+		// in-memory, so an api --reload mid-run (a backend file saved) puts
+		// Mapillary back on the real API without a word. Catch both that and
+		// a test switching the mock off itself.
+		if (!mapillaryLive) {
+			const status = await mockMapillaryStatus();
+			if (!status.active) {
+				throw new Error('Mapillary mock is no longer active after this test (api restarted, or the test sent DELETE /api/debug/mock-mapillary): its Mapillary results may have been real');
+			}
+			// A restart also zeroes the count, but that case was thrown above.
+			const leaked = status.live_calls - liveCallsBefore;
+			if (leaked > 0) {
+				throw new Error(`This test made ${leaked} real Mapillary API call(s) despite the mock`);
+			}
+		}
 	},
 
 	testUsers: [async ({}, use, testInfo) => {

@@ -298,3 +298,53 @@ test.describe('Map Panning Operations', () => {
     }
   });
 });
+
+// A link (or a reload) carries ?lat&lon&zoom. Map's afterInit runs ~200ms after
+// the Leaflet map exists; it used to setView to the URL position there, which
+// threw away a move the visitor had already made. Leaflet now starts at the URL
+// position and afterInit reads the map back instead. The move is made from an
+// init script the moment Map publishes the instance (window.leafletMap), so the
+// window is hit every run, not by timing luck.
+test.describe('Map init with a URL position', () => {
+  test('a move made before the map finishes init is kept, not replaced by the URL position', async ({ page }) => {
+    const urlPos = { lat: 50.0755, lng: 14.4378, zoom: 15 };  // Prague
+    const moved = { lat: 49.1951, lng: 16.6068, zoom: 14 };   // Brno
+
+    await page.addInitScript((to) => {
+      let instance: any;
+      Object.defineProperty(window, 'leafletMap', {
+        configurable: true,
+        get: () => instance,
+        set: (map: any) => {
+          const first = instance === undefined;
+          instance = map;
+          if (!first) return;
+          setTimeout(() => {
+            (window as any).__earlyMoveBeforeMapReady =
+              document.querySelector('[data-testid="map-container"][data-map-ready]') === null;
+            map.setView([to.lat, to.lng], to.zoom, { animate: false });
+          }, 0);
+        }
+      });
+    }, moved);
+
+    await page.goto(`/?lat=${urlPos.lat}&lon=${urlPos.lng}&zoom=${urlPos.zoom}`);
+    await page.locator('[data-testid="map-container"][data-map-ready]').waitFor({ state: 'attached', timeout: T(15000) });
+
+    // The test only means something if the move landed inside the window.
+    expect(await page.evaluate(() => (window as any).__earlyMoveBeforeMapReady),
+      'the early move should land before data-map-ready').toBe(true);
+
+    const view = () => page.evaluate(() => {
+      const map = (window as any).leafletMap;
+      const c = map.getCenter();
+      return { lat: +c.lat.toFixed(4), lng: +c.lng.toFixed(4), zoom: map.getZoom() };
+    });
+    expect(await view(), 'afterInit must not move the map back to the URL position').toEqual(moved);
+
+    // The URL follows the map once URL syncing starts, rather than the map following the URL.
+    await expect.poll(() => new URL(page.url()).searchParams.get('lat')?.slice(0, 7), { timeout: T(5000) })
+      .toBe(String(moved.lat));
+    expect(await view()).toEqual(moved);
+  });
+});

@@ -1,6 +1,6 @@
 import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
-import { createMockMapillaryData, setupMockMapillaryData, clearMockMapillaryData } from './helpers/mapillaryMocks';
+import { createMockMapillaryData, setupMockMapillaryData } from './helpers/mapillaryMocks';
 import { createMockPanoramaxItems, mockPanoramaxSearch } from './helpers/panoramaxMocks';
 import { configureSources, ensureHunterMode } from './helpers/sourceHelpers';
 import { setMapLocation } from './helpers/mapSetup';
@@ -22,12 +22,10 @@ test.describe.configure({ mode: 'serial' });
 test.describe('Sources load independently', () => {
   test.beforeEach(async ({ page }) => {
     await clearDelays();
-    await clearMockMapillaryData(page);
   });
 
-  test.afterEach(async ({ page }) => {
+  test.afterEach(async () => {
     await clearDelays();
-    await clearMockMapillaryData(page);
   });
 
   test('Mapillary markers land while a slow Hillview is still loading, and survive its completion', async ({ page }) => {

@@ -130,6 +130,7 @@ services:
       - ENABLE_MAPILLARY_CACHE=${ENABLE_MAPILLARY_CACHE:-true}
       - ENABLE_MAPILLARY_LIVE=${ENABLE_MAPILLARY_LIVE:-true}
       - ACTIVITY_SHOW_AUTHORIZED_PHOTOS=${ACTIVITY_SHOW_AUTHORIZED_PHOTOS:-false}
+      - NOMINATIM_URL=${NOMINATIM_URL:-}
       - USER_ACCOUNTS=${USER_ACCOUNTS:-true}
       - TEST_USERS=${TEST_USERS:-false}
       - DEBUG_ENDPOINTS=${DEBUG_ENDPOINTS:-false}
@@ -266,7 +267,7 @@ services:
     mem_limit: 512m
     environment:
       - DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:?POSTGRES_USER is required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@${postgres:-postgres}:5432/${POSTGRES_DB:?POSTGRES_DB is required}
-      - NOMINATIM_URL=${NOMINATIM_URL:-https://nominatim.ueueeu.eu}
+      - NOMINATIM_URL=${NOMINATIM_URL:-}
       # One pass per hour: the backlog drains at --delay, then each pass is a
       # cheap indexed query that finds only newly uploaded photos.
       - BACKFILL_PLACES_INTERVAL=${BACKFILL_PLACES_INTERVAL:-3600}
@@ -369,8 +370,10 @@ services:
       - OPENROUTER_API_KEY_FILE=/run/secrets/OPENROUTER_API_KEY
       - ANALYZER_DATA_DIR=/data
       - ANALYZER_FETCH_IMAGES=${ANALYZER_FETCH_IMAGES:-false}
-      - ANALYZER_TRUSTED_MODELS=${ANALYZER_TRUSTED_MODELS-nvidia/nemotron-nano-12b-v2-vl:free,qwen/qwen3-vl-30b-a3b-thinking}
-    command: ["python", "analyzer.py", "--verbose", "--model", "${ANALYZER_MODEL:-nvidia/nemotron-nano-12b-v2-vl:free}", "--prefer", "${ANALYZER_PREFER:-missing}", "--interval", "${ANALYZER_INTERVAL:-60}"]
+      - ANALYZER_CHECK_IMAGES=${ANALYZER_CHECK_IMAGES:-false}
+      - ANALYZER_STRUCTURED_MODELS=${ANALYZER_STRUCTURED_MODELS-dots-studio/dots-3-note-preview:free}
+      - ANALYZER_TRUSTED_MODELS=${ANALYZER_TRUSTED_MODELS-nvidia/nemotron-nano-12b-v2-vl:free,qwen/qwen3-vl-30b-a3b-thinking,haiku,claude-haiku-4-5-20251001,claude-haiku-5-5,dots-studio/dots-3-note-preview:free}
+    command: ["python", "analyzer.py", "--verbose", "--model", "${ANALYZER_MODEL:-dots-studio/dots-3-note-preview:free}", "--prefer", "${ANALYZER_PREFER:-missing}", "--interval", "${ANALYZER_INTERVAL:-60}"]
     volumes:
       - ./backend/data/analyzer:/data
     secrets:
@@ -383,7 +386,7 @@ services:
     <<: *analyzer
     container_name: hillview_analyzer_alternative
     profiles: ["analyzer-alternative"]
-    command: ["python", "analyzer.py", "--verbose", "--model", "${ANALYZER_ALTERNATIVE_MODEL:-dots-studio/dots-3-note-preview:free}", "--prefer", "${ANALYZER_PREFER:-update}", "--interval", "${ANALYZER_INTERVAL:-60}"]
+    command: ["python", "analyzer.py", "--verbose", "--collect-only", "--model", "${ANALYZER_ALTERNATIVE_MODEL:-dots-studio/dots-3-note-preview:free}", "--prefer", "${ANALYZER_PREFER:-update}", "--interval", "${ANALYZER_INTERVAL:-60}"]
 
 
 volumes:

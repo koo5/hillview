@@ -275,6 +275,7 @@ async def fetch_mapillary_data(
 		bbox_coords = [top_left_lon, bottom_right_lat, bottom_right_lon, top_left_lat]  # [west, south, east, north]
 		return mock_mapillary_service.filter_by_bbox(bbox_coords, limit=limit)
 
+	mock_mapillary_service.note_live_call()
 	params = {
 		"limit": limit,
 		"bbox": ",".join(map(str, [round(top_left_lon, 7), round(bottom_right_lat,7), round(bottom_right_lon,7), round(top_left_lat,7)])),

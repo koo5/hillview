@@ -81,6 +81,13 @@ class MockMapillaryService:
 	
 	def __init__(self):
 		self._mock_data: Optional[Dict[str, Any]] = None
+		# Real Graph API calls made by this process, ever. Only goes up, so a
+		# test cannot hide a leak by re-seeding the mock after it: the
+		# Playwright fixture reads it before and after each test and fails the
+		# test on any increase. A spec reaching the live API (a forgotten DELETE,
+		# or an api --reload that wiped this in-memory mock mid-run) would
+		# otherwise just load whatever real photos are there.
+		self.live_calls = 0
 	
 	def set_mock_data(self, mock_response: Dict[str, Any]) -> None:
 		"""Set mock Mapillary response data."""
@@ -95,6 +102,17 @@ class MockMapillaryService:
 	def has_mock_data(self) -> bool:
 		"""Check if mock data is available."""
 		return self._mock_data is not None
+
+	def note_live_call(self) -> None:
+		"""Record a request that went to the real Mapillary API."""
+		self.live_calls += 1
+
+	def status(self) -> Dict[str, Any]:
+		return {
+			"active": self._mock_data is not None,
+			"photos_count": len(self._mock_data.get('data', [])) if self._mock_data is not None else 0,
+			"live_calls": self.live_calls,
+		}
 	
 	def filter_by_bbox(self, bbox_coords: List[float], limit: int = 2000) -> Dict[str, Any]:
 		"""Filter mock data by bounding box coordinates with limit."""

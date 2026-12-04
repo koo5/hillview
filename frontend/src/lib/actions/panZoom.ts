@@ -7,7 +7,7 @@ interface PanZoomState {
 interface PanZoomOptions {
 	onUpdate: (state: PanZoomState) => void;
 	onZoomChange?: (isZoomed: boolean) => void;
-	/** Fires when a touch pinch gesture ends with the user still zoomed in
+	/** Fires when a pinch gesture ends with the user still zoomed in
 	 *  (scale > 1.01) in embedded mode. Used by the Gallery to promote the
 	 *  inline preview into the full ZoomView after the user releases. */
 	onPinchEnd?: () => void;
@@ -21,6 +21,15 @@ interface PanZoomOptions {
 	/** When true, only capture events when pinching or zoomed in.
 	 *  Single-touch at 1x scale passes through to parent handlers (e.g. swipe2d). */
 	isEmbedded?: boolean;
+}
+
+// Wheel events have no gesture-end event.
+const WHEEL_PINCH_END_DELAY_MS = 150;
+
+interface SafariGestureEvent extends Event {
+	scale: number;
+	clientX?: number;
+	clientY?: number;
 }
 
 export function panZoom(node: HTMLElement, options: PanZoomOptions) {
@@ -60,6 +69,9 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 	// so we can defer onPinchEnd until event.touches.length === 0 (covers
 	// multi-step releases where one finger lifts before the other).
 	let pinchGestureInProgress = false;
+
+	let wheelPinchEndTimer: ReturnType<typeof setTimeout> | undefined;
+	let safariPinchInitialScale: number | undefined;
 
 	// Mouse handling
 	let isDragging = false;
@@ -121,7 +133,7 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 		return { x: imagePixelX, y: imagePixelY };
 	}
 
-	function applyZoomToPoint(containerX: number, containerY: number, screenX: number, screenY: number, newScale: number) {
+	function applyZoomToPoint(screenX: number, screenY: number, newScale: number) {
 		const imagePoint = screenToImageSpace(screenX, screenY);
 		const newScaledImageWidth = (options.imageWidth || 0) * newScale;
 		const newScaledImageHeight = (options.imageHeight || 0) * newScale;
@@ -133,6 +145,7 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 	}
 
 	function resetToIdentity() {
+		clearDesktopPinch();
 		scale = 1;
 		translateX = 0;
 		translateY = 0;
@@ -155,6 +168,9 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 	function handleTouchStart(event: TouchEvent) {
 		console.log('🢄panZoom.touchstart ' + JSON.stringify({touches: event.touches.length, isEmbedded, scale}));
 		if (event.touches.length === 2) {
+			if (wheelPinchEndTimer !== undefined || safariPinchInitialScale !== undefined) {
+				resetToIdentity();
+			}
 			isPinching = true;
 			pinchGestureInProgress = true;
 			isPanning = false;
@@ -199,14 +215,7 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 			const centerX = (event.touches[0].clientX + event.touches[1].clientX) / 2;
 			const centerY = (event.touches[0].clientY + event.touches[1].clientY) / 2;
 
-			const rect = node.getBoundingClientRect();
-			const relativeX = centerX - rect.left;
-			const relativeY = centerY - rect.top;
-
-			const containerX = relativeX - (options.containerWidth || 0) / 2;
-			const containerY = relativeY - (options.containerHeight || 0) / 2;
-
-			applyZoomToPoint(containerX, containerY, centerX, centerY, newScale);
+			applyZoomToPoint(centerX, centerY, newScale);
 			updateState();
 			checkZoomChange();
 		} else if (isPanning && event.touches.length === 1) {
@@ -256,6 +265,14 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 			pinchGestureInProgress = false;
 		}
 		checkZoomChange();
+	}
+
+	function handleTouchCancel() {
+		const wasPinch = pinchGestureInProgress;
+		isPinching = false;
+		isPanning = false;
+		pinchGestureInProgress = false;
+		if (isEmbedded && wasPinch) resetToIdentity();
 	}
 
 	// Mouse events
@@ -316,20 +333,79 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 		hasDragged = false;
 	}
 
-	// Wheel events
-	function handleWheel(event: WheelEvent) {
+	function clearDesktopPinch() {
+		clearTimeout(wheelPinchEndTimer);
+		wheelPinchEndTimer = undefined;
+		safariPinchInitialScale = undefined;
+	}
+
+	function finishDesktopPinch() {
+		clearDesktopPinch();
+		if (isZoomed()) {
+			options.onPinchEnd?.();
+		} else {
+			resetToIdentity();
+		}
+	}
+
+	function updateDesktopPinch(newScale: number, clientX?: number, clientY?: number) {
+		const rect = node.getBoundingClientRect();
+		const x = clientX === undefined ? rect.width / 2 : clientX - rect.left;
+		const y = clientY === undefined ? rect.height / 2 : clientY - rect.top;
+		applyZoomToPoint(x, y, Math.max(minScale, Math.min(maxScale, newScale)));
+		updateState();
+		checkZoomChange();
+	}
+
+	// Safari sends gesture events for trackpad pinches.
+	function handleGestureStart(event: Event) {
+		if (!isEmbedded || !options.onPinchEnd || pinchGestureInProgress) return;
 		event.preventDefault();
+		event.stopPropagation();
+		clearDesktopPinch();
+		safariPinchInitialScale = scale;
+	}
+
+	function handleGestureChange(event: Event) {
+		if (safariPinchInitialScale === undefined) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const { scale: gestureScale, clientX, clientY } = event as SafariGestureEvent;
+		updateDesktopPinch(safariPinchInitialScale * gestureScale, clientX, clientY);
+	}
+
+	function handleGestureEnd(event: Event) {
+		if (safariPinchInitialScale === undefined) return;
+		event.preventDefault();
+		event.stopPropagation();
+		finishDesktopPinch();
+	}
+
+	function handleWheel(event: WheelEvent) {
+		// Chromium and Firefox send trackpad pinch updates as Ctrl+wheel.
+		if (isEmbedded && event.ctrlKey) {
+			if (!options.onPinchEnd) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (pinchGestureInProgress || safariPinchInitialScale !== undefined) return;
+
+			const deltaMode = event.deltaMode;
+			const pixelsPerUnit = deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+				: deltaMode === WheelEvent.DOM_DELTA_PAGE ? node.clientHeight : 1;
+			const delta = event.deltaY * pixelsPerUnit;
+			if (delta === 0) return;
+			clearTimeout(wheelPinchEndTimer);
+			wheelPinchEndTimer = setTimeout(finishDesktopPinch, WHEEL_PINCH_END_DELAY_MS);
+			updateDesktopPinch(scale * Math.exp(-delta / 100), event.clientX, event.clientY);
+			return;
+		}
+
+		event.preventDefault();
+		if (wheelPinchEndTimer !== undefined || safariPinchInitialScale !== undefined) return;
 		const scaleChange = event.deltaY > 0 ? 0.9 : 1.1;
 		const newScale = Math.max(minScale, Math.min(maxScale, scale * scaleChange));
 
-		const rect = node.getBoundingClientRect();
-		const relativeX = event.clientX - rect.left;
-		const relativeY = event.clientY - rect.top;
-
-		const containerX = relativeX - (options.containerWidth || 0) / 2;
-		const containerY = relativeY - (options.containerHeight || 0) / 2;
-
-		applyZoomToPoint(containerX, containerY, event.clientX, event.clientY, newScale);
+		applyZoomToPoint(event.clientX, event.clientY, newScale);
 		updateState();
 		checkZoomChange();
 
@@ -374,8 +450,12 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 	node.addEventListener('touchstart', handleTouchStart, { passive: false });
 	node.addEventListener('touchmove', handleTouchMove, { passive: false });
 	node.addEventListener('touchend', handleTouchEnd);
+	node.addEventListener('touchcancel', handleTouchCancel);
 	node.addEventListener('mousedown', handleMouseDown);
 	node.addEventListener('wheel', handleWheel, { passive: false });
+	node.addEventListener('gesturestart', handleGestureStart, { passive: false });
+	node.addEventListener('gesturechange', handleGestureChange, { passive: false });
+	node.addEventListener('gestureend', handleGestureEnd, { passive: false });
 	node.addEventListener('click', handleClick);
 
 	// Global mouse events for dragging
@@ -388,6 +468,10 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 
 	const actionInstance = {
 		update(newOptions: PanZoomOptions) {
+			if ((!newOptions.isEmbedded || !newOptions.onPinchEnd) &&
+				(wheelPinchEndTimer !== undefined || safariPinchInitialScale !== undefined)) {
+				resetToIdentity();
+			}
 			options = newOptions;
 			minScale = newOptions.minScale || 0.5;
 			maxScale = newOptions.maxScale || 5;
@@ -399,11 +483,16 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 		/** Reset zoom to 1x and clear pan */
 		reset: resetToIdentity,
 		destroy() {
+			clearDesktopPinch();
 			node.removeEventListener('touchstart', handleTouchStart);
 			node.removeEventListener('touchmove', handleTouchMove);
 			node.removeEventListener('touchend', handleTouchEnd);
+			node.removeEventListener('touchcancel', handleTouchCancel);
 			node.removeEventListener('mousedown', handleMouseDown);
 			node.removeEventListener('wheel', handleWheel);
+			node.removeEventListener('gesturestart', handleGestureStart);
+			node.removeEventListener('gesturechange', handleGestureChange);
+			node.removeEventListener('gestureend', handleGestureEnd);
 			node.removeEventListener('click', handleClick);
 			document.removeEventListener('mousemove', handleMouseMove);
 			document.removeEventListener('mouseup', handleMouseUp);
