@@ -32,6 +32,26 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRONTEND_URL_DEFAULT = "http://localhost:8212"
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", ""}
 
+def dockerfile_submodule_sources(dockerfile=None):
+	"""The hillview_common paths frontend/Dockerfile COPYies into the image.
+
+	DERIVED from the Dockerfile, not listed: the build bakes the shared submodule in
+	(svelte.config.js's $zoomview/$terrain/$world aliases), and the hand-written list
+	below had left it out, so a submodule bump alone read as "up to date" and the
+	suite tested the previous shared code in the old image (2026-11-19).
+	"""
+	path = dockerfile or os.path.join(REPO, "frontend/Dockerfile")
+	found = []
+	with open(path) as handle:
+		for line in handle:
+			# `COPY [--flag ...] hillview_common/<dir> <dest>`; a COPY --from=<stage> copies
+			# out of an earlier stage, never from the build context
+			match = re.match(r"^\s*COPY\s+(?:--(?!from)\S+\s+)*(hillview_common(?:/\S*)?)\s", line)
+			if match:
+				found.append(match.group(1).rstrip("/"))
+	return found
+
+
 # Published port the suite may target -> the built container behind it and the
 # source paths (relative to repo root) baked into its image. The dev server
 # (:8212) is intentionally absent: it serves live source, nothing to rebuild.
@@ -45,6 +65,7 @@ FRONTEND_TARGET = {
 		"frontend/Dockerfile",
 		"frontend/svelte.config.js",
 		"frontend/vite.config.ts",
+		*dockerfile_submodule_sources(),
 	],
 }
 
