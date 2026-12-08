@@ -145,7 +145,7 @@ async def root(
 	# appends the explorer's own query string (pic, seq, focus, map, xyz, ...).
 	# Send them to the matching place in Hillview, never to STAC JSON (the
 	# harvester only ever requests /api/*).
-	return RedirectResponse(url=await _viewer_target(pic, map_view))
+	return RedirectResponse(url=await _viewer_target(pic, map_view), status_code=301)
 
 
 @app.get('/dev/suspicious', response_class=HTMLResponse)
