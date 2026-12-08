@@ -158,7 +158,13 @@
         border-left: none;
         border-top: 4px solid;
         box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-        z-index: 30002; /* Above header but below overlays */
+        /* z-index: 30002; Above header but below overlays */
+        /* Below the header (30001): the slide-in starts at translateY(-100%), i.e. over
+           the header, and above it the invisible (opacity 0) banner swallowed clicks on
+           the menu/back buttons for its 300ms. Underneath, it drops out from behind the
+           opaque header instead. Nothing else on StandardHeader pages sits in 30000-30002
+           (Map's layers are only in Main, which uses the 'main' variant). */
+        z-index: 30000;
     }
 
     .alert-content {

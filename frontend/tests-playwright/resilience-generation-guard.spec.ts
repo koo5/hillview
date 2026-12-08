@@ -16,6 +16,7 @@
 import { test, expect } from './fixtures';
 import { loginAsTestUser, logoutUser } from './helpers/testUsers';
 import { armFault, clearFaults, forceLogoutUser } from './helpers/debugFaults';
+import { T } from './helpers/timeouts';
 
 const REFRESH_DELAY = 12; // seconds the stale refresh hangs before its 401 lands
 
@@ -38,7 +39,16 @@ test.describe('Resilience: generation guard', () => {
         // which now hangs). Wait so the refresh request reaches the server (and is held).
         await page.getByLabel('Toggle menu').click();
         await page.getByTestId('my-photos-link').click();
-        await page.waitForTimeout(3000);
+        // await page.waitForTimeout(3000);
+        // Was a blind 3000ms — the same as AuthStatusWatcher's banner delay, so the
+        // "Refreshing authentication..." banner started its slide-in (from above, over
+        // the header, z-index above it) exactly when logoutUser clicked "Toggle menu":
+        // the click hit the banner, the menu never opened, the Logout click hung until
+        // the 9-min test timeout (webkit, 2026-12-08). The banner is also the proof
+        // that the refresh is in flight, so wait for it to appear and finish animating.
+        const refreshBanner = page.locator('[data-testid^="alert-area-"]', { hasText: 'Refreshing authentication' });
+        await expect(refreshBanner).toBeVisible({ timeout: T(10000) });
+        await refreshBanner.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 
         // Clear faults so the rest of the flow (re-login) succeeds. The already-held
         // refresh keeps its 401 (matched server-side before the clear).
