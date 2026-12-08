@@ -25,20 +25,24 @@ def test_collections_listing_self_link_keeps_base_and_query():
     assert links['self'] == f'{base}/api/collections?limit=1'
 
 
-def root_redirect(**params):
-    """Where `/` sends the web viewer's "Origin instance" link: (path, query)."""
+def root_redirect(status=307, **params):
+    """Where `/` sends the web viewer's "Origin instance" link: (path, query).
+
+    Permanent (308) only without a usable pic: then the target depends on the
+    query alone. A photo's target depends on what is served, so it stays 307.
+    """
     response = requests.get(f'{PANORAMAX_URL}/', params=params, allow_redirects=False, timeout=10)
-    assert response.status_code == 307, response.text
+    assert response.status_code == status, response.text
     location = urlsplit(response.headers['location'])
     return location.path, {k: v[0] for k, v in parse_qs(location.query).items()}
 
 
 def test_root_without_a_usable_pic():
-    assert root_redirect()[1] == {}
-    assert root_redirect(pic='not-a-uuid')[1] == {}
+    assert root_redirect(308)[1] == {}
+    assert root_redirect(308, pic='not-a-uuid')[1] == {}
     # The explorer's own map position still lands on the same place (MapLibre
     # zoom 17 is Leaflet zoom 18).
-    assert root_redirect(pic='not-a-uuid', map='17/50.08/14.42')[1] == {'lat': '50.08', 'lon': '14.42', 'zoom': '18'}
+    assert root_redirect(308, pic='not-a-uuid', map='17/50.08/14.42')[1] == {'lat': '50.08', 'lon': '14.42', 'zoom': '18'}
 
 
 def test_root_passes_an_unserved_photo_to_the_frontend():

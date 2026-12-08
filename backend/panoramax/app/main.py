@@ -107,8 +107,9 @@ async def _served_photo(photo_id: str):
 		"""), {'photo_id': photo_id, 'scope_legal_rights': list(scope.legal_rights)})).first()
 
 
-async def _viewer_target(pic: str | None, map_view: str | None) -> str:
-	"""Where `/` sends a human, from the web viewer's own query string.
+async def _viewer_target(pic: str | None, map_view: str | None) -> tuple[str, bool]:
+	"""Where `/` sends a human, from the web viewer's own query string, and
+	whether that redirect is permanent.
 
 	- A photo we serve: that photo on Hillview's map at its own position and
 	  bearing.
@@ -121,6 +122,13 @@ async def _viewer_target(pic: str | None, map_view: str | None) -> str:
 	The viewer's `focus` is ignored: the link sits in the photo's metadata
 	panel, reachable only with the photo large, so it always says focus=pic
 	(and the viewer rewrites focus=meta to pic on load).
+
+	Permanent only without a usable pic: that target follows from the query
+	string and the viewer URL alone, so caches may keep it, and the bare root
+	(linked from explore.panoramax.fr's instance list) passes its link credit
+	on to Hillview. With a pic the target depends on whether and where we
+	serve the photo, which changes, and a cached position must not outlive
+	the photo being served.
 	"""
 	viewer = settings.viewer_url()
 	try:
@@ -130,9 +138,9 @@ async def _viewer_target(pic: str | None, map_view: str | None) -> str:
 	served = await _served_photo(photo_id) if photo_id else None
 	if served:
 		lat, lon, bearing = served
-		return hillview_map_url(viewer, lat, lon, bearing=bearing, photo_id=photo_id)
+		return hillview_map_url(viewer, lat, lon, bearing=bearing, photo_id=photo_id), False
 	lat, lon, zoom = explorer_map_view(map_view) or (None, None, 18)
-	return hillview_map_url(viewer, lat, lon, zoom, photo_id=photo_id)
+	return hillview_map_url(viewer, lat, lon, zoom, photo_id=photo_id), photo_id is None
 
 
 @app.get('/')
@@ -145,7 +153,8 @@ async def root(
 	# appends the explorer's own query string (pic, seq, focus, map, xyz, ...).
 	# Send them to the matching place in Hillview, never to STAC JSON (the
 	# harvester only ever requests /api/*).
-	return RedirectResponse(url=await _viewer_target(pic, map_view), status_code=301)
+	url, permanent = await _viewer_target(pic, map_view)
+	return RedirectResponse(url=url, status_code=308 if permanent else 307)
 
 
 @app.get('/dev/suspicious', response_class=HTMLResponse)
