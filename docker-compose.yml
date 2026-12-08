@@ -154,6 +154,9 @@ services:
       - GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/firebase_credentials
       - FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID:-}
       - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-}
+      # IndexNow (backend/api/app/indexnow.py): daily ping of changed top-/bestof pages to
+      # Bing/Yandex/Seznam. Unset = off. The frontend serves the same key as /<key>.txt.
+      - INDEXNOW_KEY=${INDEXNOW_KEY:-}
     command: >
       bash -c "cd /app/app && /app/prestart.sh && uvicorn api:app --host :: --port 8055 $${DEV_MODE:+--reload}"
     secrets:
@@ -187,6 +190,8 @@ services:
       # be switchable with a restart. Set to "off" to fall back to anonymous
       # rendering with the client correcting it.
       - SSR_AUTH=${SSR_AUTH:-on}
+      # IndexNow key file /<key>.txt — must match the api's INDEXNOW_KEY. Unset = 404.
+      - INDEXNOW_KEY=${INDEXNOW_KEY:-}
       - VITE_BACKEND=${VITE_BACKEND:-http://localhost:8055/api}
       - VITE_GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - VITE_GOOGLE_REDIRECT_URI=${VITE_GOOGLE_REDIRECT_URI:-}

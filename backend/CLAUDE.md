@@ -168,6 +168,7 @@ dev and prod alike.
 - `USER_ACCOUNTS` - gates the user and photo routes
 - `DEBUG_ENDPOINTS` / `DEV_MODE`, `TEST_USERS` - debug routes and the fixed test users
 - `ENABLE_MAPILLARY_CACHE` - Set to "true", "1", or "yes" to enable caching (disabled by default)
+- `INDEXNOW_KEY` - enables the daily IndexNow ping of changed top-/bestof pages (`indexnow.py`); the frontend serves the same key as `/<key>.txt`. Unset in dev
 - `GEOIP_DB_PATH` - Path to MaxMind GeoLite2-City.mmdb (default `/app/data/GeoLite2-City.mmdb`). Used by the `/api/featured/nearest` endpoint to geolocate first-visit clients.
 
 CORS origins are a fixed list, `get_cors_origins` in `common/config.py`.

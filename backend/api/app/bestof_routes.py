@@ -124,6 +124,15 @@ async def get_bestof_lastmod(db: AsyncSession = Depends(get_db)):
 	costs one page-1 query per sitemap fetch and no scheduler. Two concurrent
 	fetches race harmlessly — the upsert's WHERE makes the second a no-op.
 	"""
+	return {"lastmod": format_utc(await refresh_bestof_lastmod(db))}
+
+
+async def refresh_bestof_lastmod(db: AsyncSession):
+	"""Re-fingerprint page 1 and return when it last looked different (see get_bestof_lastmod).
+
+	Shared with the IndexNow job (indexnow_ping.py), which asks the same
+	question once a day without waiting for a crawler to fetch the sitemap.
+	"""
 	thumbs_up_sub, annotation_sub, score_raw = ranking_terms()
 	rows = (await db.execute(
 		ranked(select(Photo.id, score_raw, Photo.content_updated_at), thumbs_up_sub, annotation_sub, score_raw)
@@ -141,8 +150,7 @@ async def get_bestof_lastmod(db: AsyncSession = Depends(get_db)):
 	)
 	await db.execute(stmt)
 	await db.commit()
-	updated_at = await db.scalar(select(SiteState.updated_at).where(SiteState.key == BESTOF_STATE_KEY))
-	return {"lastmod": format_utc(updated_at)}
+	return await db.scalar(select(SiteState.updated_at).where(SiteState.key == BESTOF_STATE_KEY))
 
 
 @router.get("/photos")

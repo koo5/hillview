@@ -58,6 +58,7 @@ sys.path.append(common_path)
 from common.database import get_db
 from common.config import is_rate_limiting_disabled, rate_limit_config, get_cors_origins
 from user_routes import start_session_cleanup
+from indexnow import start_indexnow, stop_indexnow
 import fcm_push
 
 # Configuration
@@ -70,6 +71,7 @@ async def lifespan(app: FastAPI):
 	log.info(f"Application startup initiated, DEV_MODE: {os.getenv('DEV_MODE', 'false')}")
 	rate_limit_config.log_configuration()
 	await start_session_cleanup()
+	await start_indexnow()
 	fcm_push.init()
 	log.info("Application startup completed")
 	yield
@@ -77,6 +79,7 @@ async def lifespan(app: FastAPI):
 	log.info("Application shutdown initiated")
 	from user_routes import stop_session_cleanup
 	await stop_session_cleanup()
+	await stop_indexnow()
 	log.info("Application shutdown completed")
 
 
