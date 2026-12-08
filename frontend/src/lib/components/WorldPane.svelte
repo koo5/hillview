@@ -13,7 +13,7 @@
 	import { bearingState, spatialState } from '$lib/mapState';
 	import { userTurn } from '$lib/userTurn';
 	import { userMove } from '$lib/userMove';
-	import { atlasChannels, atlasUrl, earthChannel, earthUrl } from '$lib/world';
+	import { atlasChannels, atlasUrl, authoredModels, earthChannel, earthUrl } from '$lib/world';
 	import { constructWorldShareUrl, parseWorldViewParams } from '$lib/worldViewUrl';
 	import { worldView } from '$lib/worldViewState';
 	import { externalBaseUrl } from '$lib/urlUtils';
@@ -73,6 +73,7 @@
 			locationPrecisionM={mapPixelM}
 			atlasUrl={atlasUrl ?? undefined}
 			{atlasChannels}
+			{authoredModels}
 			testid="world-scene"
 		/>
 	{/if}

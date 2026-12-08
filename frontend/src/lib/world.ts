@@ -10,3 +10,6 @@ export const worldModeAvailable = !!earthUrl;
 export const atlasUrl: string | null = import.meta.env.VITE_ATLAS_URL || null;
 /** the atlas versions a viewer may choose between (its channels, comma-separated), the default first */
 export const atlasChannels: string[] = (import.meta.env.VITE_ATLAS_CHANNELS || 'prod').split(',').map((c: string) => c.trim()).filter(Boolean);
+/** An optional, versioned release of authored meshes for the 3D world. */
+const authoredModelsManifestUrl = import.meta.env.VITE_AUTHORED_MODELS_MANIFEST_URL?.trim();
+export const authoredModels = authoredModelsManifestUrl ? { manifestUrl: authoredModelsManifestUrl } : null;
