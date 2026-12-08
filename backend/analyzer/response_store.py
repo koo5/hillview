@@ -1,6 +1,8 @@
 """Immutable per-response storage, alongside read-compatible legacy histories."""
 import os
 from pathlib import Path
+from uuid import uuid4
+from common.artifact_identity import selected_image
 from distill import load_sessions, save_sessions, file_lock, lock_path_for
 
 
@@ -34,3 +36,15 @@ def immutable_json(path, value):
         directory=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
         try:os.fsync(directory)
         finally:os.close(directory)
+
+
+def save_photo_response(datadir, photo, session):
+    """Persist one new attempt; caller holds the shared photo history lock."""
+    request_id = uuid4().hex
+    session['metadata'].update(
+        photo_id=str(photo.id), file_md5=photo.file_md5, request_id=request_id,
+        image_content_sha256=selected_image(photo).get('sha256'),
+        artifact_version=selected_image(photo).get('artifact_version'))
+    path = response_dir(datadir, photo) / f'{request_id}-{photo.id}.json'
+    immutable_json(path, session)
+    return path

@@ -30,7 +30,7 @@ analyzer that finds an expired lease can tell an abandoned photo (lock free:
 claim it) from a slow one (lock held: extend the lease, move on). This assumes
 every analyzer instance shares the datadir on a local filesystem.
 
-What happened to a photo and why is recorded in its JSON file (every attempt,
+What happened to a photo and why is recorded in immutable response files (every attempt,
 including unparseable ones), not in the database — the queue only says which
 version was tried last and when next.
 
@@ -84,8 +84,6 @@ from analyze_photo import (
 
 from distill import (
 	TRUSTED_MODELS,
-	load_sessions,
-	save_sessions,
 	find_duplicate,
 	count_failed_attempts,
 	matching_request_rejections,
@@ -94,6 +92,8 @@ from distill import (
 	acquire_file_lock,
 	release_file_lock,
 )
+
+from response_store import load_photo_sessions, save_photo_response
 
 # Environment variable to control image fetching
 FETCH_IMAGES = os.environ.get("ANALYZER_FETCH_IMAGES", "false").lower() == "true"
@@ -324,7 +324,7 @@ async def process_photo(
 	Process a single photo: features + distances analysis.
 
 	The caller holds the flock on the photo's JSON file (see claim_next), so the
-	sessions cache is read and written with lock=False here.
+	legacy history and immutable responses are read under that lock here.
 	"""
 	print(f"  Photo: {photo.id} ({photo.original_filename})")
 	print(f"    https://hillview.cz/photo/hillview-{photo.id}")
@@ -363,7 +363,7 @@ async def process_photo(
 	print(f"    Legacy sessions: {json_path} ({'exists' if json_path.is_file() else 'not found'})")
 	response_directory = datadir / 'responses' / photo.file_md5
 	print(f"    Immutable responses: {response_directory}/*.json ({sum(1 for _ in response_directory.glob('*.json'))} files)")
-	sessions = load_sessions(json_path, lock=False)
+	sessions = load_photo_sessions(datadir, photo)
 	current_sessions = [s for s in sessions if session_matches_image(s, photo)]
 	if skip_model_covered and model_has_complete_answer(current_sessions, model):
 		print(f"    Already has complete {model} answers; skipping")
@@ -410,12 +410,8 @@ async def process_photo(
 			verbose=verbose,
 			response_format=features_format,
 		)
-		sessions.append(features_session)
-		features_session["metadata"]["photo_id"] = str(photo.id)
-		features_session["metadata"]["image_content_sha256"] = selected_image(photo).get('sha256')
-		features_session["metadata"]["artifact_version"] = selected_image(photo).get('artifact_version')
+		save_photo_response(datadir, photo, features_session)
 		current_sessions.append(features_session)
-		save_sessions(json_path, sessions, lock=False)
 		if features_session.get("result", {}).get("error"):
 			return rejection_backoff(current_sessions, model, features_prompt, features_format, queried=True) or request_error_outcome(features_session)
 
@@ -464,10 +460,7 @@ async def process_photo(
 			verbose=verbose,
 			response_format=distances_format,
 		)
-		sessions.append(distances_session)
-		distances_session["metadata"]["photo_id"] = str(photo.id)
-		distances_session["metadata"]["image_content_sha256"] = selected_image(photo).get('sha256')
-		distances_session["metadata"]["artifact_version"] = selected_image(photo).get('artifact_version')
+		save_photo_response(datadir, photo, distances_session)
 		current_sessions.append(distances_session)
 
 		if distances_session.get("result", {}).get("parse_error"):
@@ -476,8 +469,6 @@ async def process_photo(
 		else:
 			print(f"    Distances: ✓")
 
-	# Save sessions
-	save_sessions(json_path, sessions, lock=False)
 	if not distances_dup and distances_session.get("result", {}).get("error"):
 		return rejection_backoff(current_sessions, model, distances_prompt, distances_format, queried=True) or request_error_outcome(distances_session)
 

@@ -12,6 +12,7 @@ from batch_scheduler import ClaudeAPI, Scheduler, is_credit_exhaustion
 @pytest.mark.parametrize('message,unavailable', [
     ('model is no longer available on OpenRouter: no provider serves this model anymore', True),
     ('No endpoints found that support image URLs', True),
+    ('This model is unavailable for free. The paid version is available now', True),
     ('Image could not be downloaded: 404 Not Found', False),
 ])
 def test_model_removal_is_distinct_from_an_image_404(monkeypatch,message,unavailable):

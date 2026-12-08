@@ -18,7 +18,10 @@ import httpx
 # OpenRouter API configuration
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "dots-studio/dots-3-note-preview:free"
-MAX_TOKENS = 6666
+MAX_TOKENS = os.environ.get("ANALYZER_MAX_TOKENS", "6666")
+MAX_TOKENS = None if MAX_TOKENS.lower() == "none" else int(MAX_TOKENS)
+if MAX_TOKENS is not None and MAX_TOKENS <= 0:
+	raise ValueError("ANALYZER_MAX_TOKENS must be positive")
 TEMPERATURE = 0
 
 
@@ -489,6 +492,7 @@ def run_analysis(
 	max_tokens: int | None = None,
 	temperature: float | None = None,
 	response_format: dict | None = None,
+	reasoning: dict | None = None,
 ) -> dict:
 	"""
 	Run analysis on a photo and return the session result.
@@ -523,6 +527,10 @@ def run_analysis(
 		"response_format": copy.deepcopy(response_format or {"type": "json_object"}),
 		"provider": {"sort": "price"}
 	}
+	if payload["max_tokens"] is None:
+		del payload["max_tokens"]  # Let the provider choose its default output limit.
+	if reasoning is not None:
+		payload["reasoning"] = copy.deepcopy(reasoning)
 	if payload["response_format"]["type"] == "json_schema":
 		payload["provider"]["require_parameters"] = True
 
@@ -584,7 +592,7 @@ def run_analysis(
 		detail = (raw.get('msg') or raw.get('message')) if isinstance(raw, dict) else None
 		detail = detail or (api_error.get('message') if isinstance(api_error, dict) else None) or str(error)
 		if session['result'].get('http_status') == 404 and any(phrase in str(detail).lower()
-				for phrase in ('no longer available', 'no provider serves this model', 'not a valid model id',
+				for phrase in ('no longer available', 'unavailable for free', 'no provider serves this model', 'not a valid model id',
 				               'no endpoints found that support image')):
 			session['result']['failure_kind'] = 'model_unavailable'
 		session['result']['provider_name'] = meta.get('provider_name')

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import distill
+from response_store import load_photo_sessions
 from distill import (
 	acquire_file_lock,
 	count_failed_attempts,
@@ -316,7 +317,7 @@ def test_complete_run_writes_a_stamped_document(tmp_path, monkeypatch):
 	assert outcome.analysis["closest_object_distance"] == 3.0
 	assert outcome.analysis["features"] == ["hill"]
 	assert len(fake.calls) == 2
-	assert len(load_sessions(tmp_path / "md5x.json")) == 2
+	assert len(load_photo_sessions(tmp_path, _photo())) == 2
 
 	# second run: everything cached, no calls, same document
 	again = _run(monkeypatch, tmp_path, fake)
