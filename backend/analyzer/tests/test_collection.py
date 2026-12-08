@@ -9,6 +9,7 @@ import pytest
 import analyzer
 import analyze_photo
 import distill
+from response_store import load_photo_sessions
 from test_retry import _fake_run_analysis, _photo, MODEL
 
 CANDIDATE = "google/gemma-4-26b-a4b-it:free"
@@ -61,9 +62,9 @@ def test_changed_render_requeries_both_passes_and_preserves_old_history(tmp_path
     assert len(fake.calls) == 2
     photo.sizes['640_llm']['sha256'] = 'b'*64  # same MD5, UUID and URL
     asyncio.run(analyzer.process_photo(photo, tmp_path, MODEL, False))
-    history = distill.load_sessions(tmp_path/'md5x.json')
+    history = load_photo_sessions(tmp_path, photo)
     assert len(fake.calls) == 4 and len(history) == 4
-    assert [s['metadata']['image_content_sha256'] for s in history] == ['a'*64]*2 + ['b'*64]*2
+    assert sorted(s['metadata']['image_content_sha256'] for s in history) == ['a'*64]*2 + ['b'*64]*2
 
 
 def test_model_coverage_skips_old_prompts_but_not_other_models_or_partial_answers(tmp_path, monkeypatch):
@@ -92,20 +93,22 @@ def test_candidate_is_recorded_and_cached_without_distillation(tmp_path, monkeyp
     monkeypatch.setattr(analyzer, "run_analysis", fake)
     photo = _photo()
     baseline = asyncio.run(analyzer.process_photo(photo, tmp_path, MODEL, False))
-    trusted = copy.deepcopy(distill.load_sessions(tmp_path / "md5x.json"))
+    trusted = copy.deepcopy(load_photo_sessions(tmp_path, photo))
     assert baseline.kind == "ok"
     with patch.object(analyzer, "distill_sessions", side_effect=AssertionError("candidate must not distill")):
         candidate = asyncio.run(analyzer.process_photo(photo, tmp_path, CANDIDATE, False))
         again = asyncio.run(analyzer.process_photo(photo, tmp_path, CANDIDATE, False))
     assert candidate.kind == "collected" and candidate.analysis is None and candidate.queried
     assert again.kind == "collected" and not again.queried
-    history = distill.load_sessions(tmp_path / "md5x.json")
-    assert len(history) == 4 and history[:2] == trusted
+    history = load_photo_sessions(tmp_path, photo)
+    trusted_history = [s for s in history if s["metadata"]["model"] == MODEL]
+    candidates = [s for s in history if s["metadata"]["model"] == CANDIDATE]
+    assert len(history) == 4 and trusted_history == trusted
     assert distill.distill_sessions(history) == distill.distill_sessions(trusted)
-    assert distill.distill_sessions(history[2:]) is None
+    assert distill.distill_sessions(candidates) is None
     with patch.object(distill, "TRUSTED_MODELS", (*distill.TRUSTED_MODELS, CANDIDATE)):
-        assert distill.distill_sessions(history[2:]) is not None
-    assert distill.distill_sessions(history[2:]) is None
+        assert distill.distill_sessions(candidates) is not None
+    assert distill.distill_sessions(candidates) is None
 
 
 def test_first_pass_survives_second_pass_exception(tmp_path, monkeypatch):
@@ -118,7 +121,7 @@ def test_first_pass_survives_second_pass_exception(tmp_path, monkeypatch):
     monkeypatch.setattr(analyzer, "run_analysis", run)
     with pytest.raises(RuntimeError):
         asyncio.run(analyzer.process_photo(_photo(), tmp_path, CANDIDATE, False))
-    assert len(distill.load_sessions(tmp_path / "md5x.json")) == 1
+    assert len(load_photo_sessions(tmp_path, _photo())) == 1
 
 
 def test_transport_failure_is_recorded():
@@ -186,3 +189,56 @@ def test_primary_backfills_before_counting_gaps(tmp_path, monkeypatch, capsys):
     output = capsys.readouterr().out
     assert 'missing analyses: 20; rows to check against disk: 19; missing upload hash: 1' in output
     assert 'missing analyses: 12' in output
+
+
+def test_new_openrouter_answers_leave_legacy_history_unchanged(tmp_path, monkeypatch):
+    photo = _photo()
+    fake = _fake_run_analysis(fail_features=False)
+    monkeypatch.setattr(analyzer, 'run_analysis', fake)
+    asyncio.run(analyzer.process_photo(photo, tmp_path, MODEL, False))
+    paths = list((tmp_path/'responses'/'md5x').glob('*.json'))
+    assert len(paths) == 2 and not (tmp_path/'md5x.json').exists()
+    for path in paths:
+        session = distill.load_sessions(path)
+        metadata = session['metadata']
+        assert metadata['file_md5'] == photo.file_md5
+        assert path.name == f"{metadata['request_id']}-{photo.id}.json"
+        assert len(metadata['request_id']) == 32
+
+    # Simulate a pre-upgrade dataset, then acquire another model's answers.
+    legacy = tmp_path/'md5x.json'
+    distill.save_sessions(legacy, load_photo_sessions(tmp_path, photo))
+    original = legacy.read_bytes()
+    for path in paths:
+        path.unlink()
+    asyncio.run(analyzer.process_photo(photo, tmp_path, MODEL, False))
+    assert len(fake.calls) == 2  # old answers still satisfy both passes
+    asyncio.run(analyzer.process_photo(photo, tmp_path, CANDIDATE, False))
+    assert legacy.read_bytes() == original
+    assert len(load_photo_sessions(tmp_path, photo)) == 4
+    assert len(list((tmp_path/'responses'/'md5x').glob('*.json'))) == 2
+
+
+def test_explicit_reasoning_setting_is_sent_and_preserved(monkeypatch):
+    captured = []
+    def call(payload, verbose):
+        captured.append(copy.deepcopy(payload))
+        return {'choices': [{'message': {'content': '{}'}, 'finish_reason': 'stop'}]}, '{}'
+    monkeypatch.setattr(analyze_photo, 'call_openrouter_api', call)
+    session = analyze_photo.run_analysis(CANDIDATE, 'url', 'url', None, 'prompt', False,
+                                         max_tokens=8192, reasoning={'enabled': False})
+    assert captured[0]['reasoning'] == {'enabled': False}
+    assert session['request']['reasoning'] == {'enabled': False}
+    assert session['request']['max_tokens'] == 8192
+
+
+def test_provider_default_output_limit_is_omitted_not_null(monkeypatch):
+    monkeypatch.setattr(analyze_photo, 'MAX_TOKENS', None)
+    payloads = []
+    def call(payload, verbose):
+        payloads.append(payload)
+        return {'choices': [{'message': {'content': '{}'}}]}, '{}'
+    monkeypatch.setattr(analyze_photo, 'call_openrouter_api', call)
+    session = analyze_photo.run_analysis(CANDIDATE, 'url', 'url', None, 'prompt', False)
+    assert 'max_tokens' not in payloads[0]
+    assert 'max_tokens' not in session['request']
