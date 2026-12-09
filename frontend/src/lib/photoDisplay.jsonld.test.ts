@@ -61,6 +61,40 @@ describe('buildPhotoImageJsonLd', () => {
 		expect(ld.thumbnailUrl).toBe('https://h/opt/320/x.webp');
 	});
 
+	it('marks the image as representative of its page', () => {
+		expect(buildPhotoImageJsonLd(REAL_PHOTO)!.representativeOfPage).toBe(true);
+	});
+
+	it('names no separate image for an ordinary photo without large crops', () => {
+		expect(buildPhotoImageJsonLd(REAL_PHOTO)!.image).toBeUndefined();
+	});
+
+	// The Dívčí hrady panorama's real renditions: every plain size is a ~15:1 strip
+	it('gives a panorama crop-based thumbnail and representative image', () => {
+		const pano = {
+			...REAL_PHOTO,
+			width: 157180,
+			height: 10646,
+			sizes: {
+				'320': { width: 320, height: 21, url: 'https://h/opt/320/p.webp' },
+				'320_crop': { width: 320, height: 240, url: 'https://h/opt/320_crop/p.webp' },
+				'1200': { width: 1200, height: 81, url: 'https://h/opt/1200/p.webp' },
+				'1200_crop': { width: 1200, height: 630, url: 'https://h/opt/1200_crop/p.webp' },
+				'2048': { width: 2048, height: 138, url: 'https://h/opt/2048/p.webp' },
+				'3840_crop': { width: 3840, height: 2016, url: 'https://h/opt/3840_crop/p.webp' },
+				full: { width: 8192, height: 554, url: 'https://h/opt/full/p.webp' }
+			}
+		} as unknown as PublicPhoto;
+		const ld = buildPhotoImageJsonLd(pano)!;
+		// contentUrl stays the honest whole image
+		expect(ld.contentUrl).toBe('https://h/opt/2048/p.webp');
+		expect(ld.thumbnailUrl).toBe('https://h/opt/320_crop/p.webp');
+		expect(ld.image).toBe('https://h/opt/3840_crop/p.webp');
+		// without the large crop, the og-sized one
+		const { '3840_crop': _, ...noLarge } = (pano as any).sizes;
+		expect(buildPhotoImageJsonLd({ ...pano, sizes: noLarge } as PublicPhoto)!.image).toBe('https://h/opt/1200_crop/p.webp');
+	});
+
 	it('all-rights-reserved (arr): licensable by arrangement — acquire via /contact', () => {
 		const ld = buildPhotoImageJsonLd(REAL_PHOTO)!;
 		expect(ld.license).toBe('https://hillview.cz/licensing');
@@ -75,7 +109,7 @@ describe('buildPhotoImageJsonLd', () => {
 
 	it('includes geo and a creator with an absolute profile URL', () => {
 		const ld = buildPhotoImageJsonLd(REAL_PHOTO)!;
-		expect(ld.contentLocation).toEqual({
+		expect(ld.locationCreated).toEqual({
 			'@type': 'Place',
 			geo: { '@type': 'GeoCoordinates', latitude: 50.05299, longitude: 14.542728 }
 		});
@@ -89,12 +123,13 @@ describe('buildPhotoImageJsonLd', () => {
 
 	it('omits geo when coordinates are absent', () => {
 		const ld = buildPhotoImageJsonLd({ ...REAL_PHOTO, latitude: null, longitude: null })!;
-		expect(ld.contentLocation).toBeUndefined();
+		expect(ld.locationCreated).toBeUndefined();
 	});
 
-	it('puts the reverse-geocoded place name into contentLocation', () => {
+	// where the CAMERA stood is locationCreated; contentLocation is what the image depicts
+	it('puts the reverse-geocoded place name into locationCreated', () => {
 		const ld = buildPhotoImageJsonLd({ ...REAL_PHOTO, place_name: 'Prosek, Praha' })!;
-		expect(ld.contentLocation).toEqual({
+		expect(ld.locationCreated).toEqual({
 			'@type': 'Place',
 			name: 'Prosek, Praha',
 			geo: { '@type': 'GeoCoordinates', latitude: 50.05299, longitude: 14.542728 }
@@ -105,7 +140,21 @@ describe('buildPhotoImageJsonLd', () => {
 		const ld = buildPhotoImageJsonLd({
 			...REAL_PHOTO, latitude: null, longitude: null, place_name: 'Prosek, Praha'
 		})!;
-		expect(ld.contentLocation).toEqual({ '@type': 'Place', name: 'Prosek, Praha' });
+		expect(ld.locationCreated).toEqual({ '@type': 'Place', name: 'Prosek, Praha' });
+	});
+
+	it('depicts the annotated landmarks that carry a position, and only those', () => {
+		expect(buildPhotoImageJsonLd(REAL_PHOTO)!.contentLocation).toBeUndefined();
+		const ld = buildPhotoImageJsonLd(REAL_PHOTO, [ann('Izomat|49.9561603N, 15.2874025E'), ann('Petřín')])!;
+		expect(ld.contentLocation).toEqual([
+			{ '@type': 'Place', name: 'Izomat', geo: { '@type': 'GeoCoordinates', latitude: 49.9561603, longitude: 15.2874025 } }
+		]);
+	});
+
+	it('declares the image the main entity of its canonical page', () => {
+		expect(buildPhotoImageJsonLd(REAL_PHOTO)!.mainEntityOfPage).toBe(
+			'https://hillview.cz/photo/hillview-f05d913a-0b1e-4276-aded-d61aaa9a77af'
+		);
 	});
 
 	it('surfaces a description when present', () => {

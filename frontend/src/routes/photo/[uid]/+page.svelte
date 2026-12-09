@@ -38,10 +38,12 @@
 		buildHeadDescription,
 		buildAnnotationSummary,
 		titleUsesPlace,
+		headTitleUsesPlace,
 		displayTitle,
 		type PublicPhoto,
 		type PhotoAnnotation,
-		type PhotoLicenseChange
+		type PhotoLicenseChange,
+		type NearbyPhoto
 	} from '$lib/photoDisplay';
 	import PhotoAnnotations from '$lib/components/PhotoAnnotations.svelte';
 	import PlaceAttribution from '$lib/components/PlaceAttribution.svelte';
@@ -57,6 +59,7 @@
 	} from '$lib/photoActions';
 	import StandardHeaderWithAlert from '$lib/components/StandardHeaderWithAlert.svelte';
 	import StandardBody from '$lib/components/StandardBody.svelte';
+	import NearbyBestPhotos from '$lib/components/NearbyBestPhotos.svelte';
 	import Spinner from '$lib/components/Spinner.svelte';
 	import { requireAuth } from '$lib/components/signInModal.svelte';
 	import HideUserDialog from '$lib/components/HideUserDialog.svelte';
@@ -71,6 +74,7 @@
 				annotations?: PhotoAnnotation[];
 				licenseHistory?: PhotoLicenseChange[];
 				outflowHistory?: PhotoLicenseChange[];
+				nearby?: NearbyPhoto[];
 				viewer_id?: string | null;
 		  }
 		| undefined = undefined;
@@ -106,6 +110,10 @@
 	let outflowHistory: PhotoLicenseChange[] = data?.outflowHistory ?? [];
 	let showLicenseHistory = false;
 	let showGrantHistory = false;
+
+	// "Best photos around" — from the server batch like the licence trail, and
+	// fetched by loadPhoto where there is none (Tauri, SPA navigation).
+	let nearby: NearbyPhoto[] = data?.nearby ?? [];
 
 	$: photoUid = $page.params.uid;
 	$: isAuthenticated = $auth.is_authenticated;
@@ -209,6 +217,23 @@
 		showGrantHistory = false;
 		if (photo && parts?.id && parts.source === 'hillview') {
 			loadLicenseHistory(parts.id);
+		}
+
+		nearby = [];
+		if (photo && parts?.id && parts.source === 'hillview') {
+			loadNearby(parts.id);
+		}
+	}
+
+	// Independent and silent on failure, like the licence trail: an extra.
+	async function loadNearby(photoId: string) {
+		try {
+			const resp = await http.get(`/bestof/near/${encodeURIComponent(photoId)}`);
+			if (resp.ok && photo?.id === photoId) {
+				nearby = (await resp.json()).photos ?? [];
+			}
+		} catch (err) {
+			console.error('🢄 Error loading nearby photos:', err);
 		}
 	}
 
@@ -472,7 +497,7 @@
 	// description, say what the annotations name right under the title. Visible
 	// text is a stronger snippet source for crawlers than any meta tag — the
 	// page otherwise ends in menu items.
-	$: annotationSummary = photo && !photo.description ? buildAnnotationSummary(annotations) : '';
+	$: annotationSummary = photo && !photo.description ? buildAnnotationSummary(annotations, 150, { counted: true }) : '';
 	// schema.org ImageObject for the photo (precise structured data, incl. the
 	// annotated landmark labels as keywords). Built in photoDisplay so it's
 	// unit-testable against real payloads.
@@ -557,8 +582,13 @@
 					<p class="description" data-testid="photo-detail-description">{photo.description}</p>
 				{/if}
 
-				<!-- Every fact in one uniformly labeled row -->
-				<div class="details-row" data-testid="photo-detail-details">
+				<!-- Every fact in one uniformly labeled row.
+				     data-nosnippet: Google built this page's search snippet out of
+				     it ("By @…; Location 50.0559, 14.4067; License …") when the meta
+				     description said nothing more than the title. The facts stay on
+				     the page and in the index; they just never stand for the page in
+				     a result. The author's description above is left quotable. -->
+				<div class="details-row" data-testid="photo-detail-details" data-nosnippet>
 					{#if photo.owner_username}
 						<span class="detail">
 							<span class="detail-label">By</span>
@@ -683,14 +713,15 @@
 
 				<!-- Next to the data it credits, and above the annotation list, which
 				     can run to dozens of rows — a credit below that is out of sight.
-				     Only when the heading actually draws on the geocoded place. -->
-				{#if titleUsesPlace(photo, annotations)}
+				     Only when the heading (visible, or the <title> tag) actually
+				     draws on the geocoded place. -->
+				{#if titleUsesPlace(photo, annotations) || headTitleUsesPlace(photo)}
 					<PlaceAttribution label="Place name" />
 				{/if}
 			</div>
 
-			<!-- Rating buttons (same as PhotoActionsMenu) -->
-			<div class="actions-row">
+			<!-- Rating buttons (same as PhotoActionsMenu). Button labels are no snippet. -->
+			<div class="actions-row" data-nosnippet>
 				<button
 					class="action-button rating {photo.user_rating === 'thumbs_up' ? 'active up' : ''}"
 					on:click={() => handleRatingClick('thumbs_up')}
@@ -887,6 +918,8 @@
 					<Clock size={14} /> Annotation history
 				</a>
 			{/if}
+
+			<NearbyBestPhotos photos={nearby} />
 
 			{#if statusMessage}
 				<div class="status-message" class:error={statusError} data-testid="photo-detail-status">

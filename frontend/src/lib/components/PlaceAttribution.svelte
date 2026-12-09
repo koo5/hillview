@@ -20,7 +20,8 @@
 	export let label: string = 'Place names';
 </script>
 
-<p class="place-attribution" data-testid="place-attribution">
+<!-- data-nosnippet: a licence credit is never what a page is about -->
+<p class="place-attribution" data-testid="place-attribution" data-nosnippet>
 	{label} ©
 	<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"
 		>OpenStreetMap contributors</a

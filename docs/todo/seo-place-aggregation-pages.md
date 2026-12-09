@@ -83,25 +83,26 @@ script against prod).
 - **Sitemap:** add the place-page URLs (they're strong, indexable) — slots into
   the existing sitemap index alongside the curated photo URLs.
 
-## Related, smaller: contentLocation.name enrichment
+## Related, smaller: the place in the photo JSON-LD
 
-Independent of the place pages, the **photo** JSON-LD can carry the resolved
-place name (today `contentLocation` is just `geo` coordinates). schema.org
-`ImageObject.contentLocation` is a `Place`, which takes `name` (and optional
-`address`):
+Independent of the place pages, the **photo** JSON-LD carries the resolved
+place name — as **`locationCreated`**, the area the camera stood in:
 
 ```json
-"contentLocation": {
+"locationCreated": {
   "@type": "Place",
   "name": "Prosek, Praha",
   "geo": { "@type": "GeoCoordinates", "latitude": 50.117, "longitude": 14.488 }
 }
 ```
 
-Strengthens Google's place understanding of the (panorama) pages we do index,
-without putting the place name in the title. **Already wired** (`place_name` on
-the public serializer → `contentLocation.name` in `buildPhotoImageJsonLd`); live
-once those rows have a place and the frontend is rebuilt.
+Corrected 2026-12-09: this was first wired as `contentLocation`, which
+schema.org defines as the place *depicted* — so the Dívčí hrady panorama
+claimed to show Dívčí hrady, when it shows Prague from there.
+`contentLocation` now lists the annotated landmarks that carry a position
+(`annotationPlaces` → `buildPhotoImageJsonLd`). Strengthens place
+understanding of the pages we do index, without putting the place name in the
+title (it is in generated titles only as "View from / Photo in <place>").
 
 ## Decisions — resolved / still open
 

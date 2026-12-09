@@ -4,10 +4,11 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status, Request
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, cast, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from geoalchemy2 import Geography
 from geoalchemy2.functions import ST_X, ST_Y
 
 import sys
@@ -99,6 +100,21 @@ def ranked(query, thumbs_up_sub, annotation_sub, score_raw):
 		.where(score_raw > 0)
 		.order_by(score_raw.desc(), Photo.id.desc())
 	)
+
+
+async def annotation_bodies(db: AsyncSession, photo_ids: list) -> dict:
+	"""Effective annotation bodies per photo id, oldest first — what the cards'
+	summary line and generated title (displayTitle) are made from."""
+	bodies_by_photo: dict = {}
+	if photo_ids:
+		ann_result = await db.execute(
+			select(PhotoAnnotation.photo_id, PhotoAnnotation.body)
+			.where(and_(PhotoAnnotation.photo_id.in_(photo_ids), effective_annotation_conditions()))
+			.order_by(PhotoAnnotation.created_at)
+		)
+		for pid, body in ann_result.all():
+			bodies_by_photo.setdefault(pid, []).append(body)
+	return bodies_by_photo
 
 
 BESTOF_STATE_KEY = 'bestof_page1'
@@ -235,16 +251,7 @@ async def get_best_photos(
 		# the page's content — /bestof is the index of views, and each entry's
 		# summary line ("Chrám svaté Barbory, GASK, …") is what both readers
 		# and crawlers come for; a bare count carries none of it.
-		page_ids = [row[0].id for row in photo_results]
-		bodies_by_photo: dict = {}
-		if page_ids:
-			ann_result = await db.execute(
-				select(PhotoAnnotation.photo_id, PhotoAnnotation.body)
-				.where(and_(PhotoAnnotation.photo_id.in_(page_ids), effective_annotation_conditions()))
-				.order_by(PhotoAnnotation.created_at)
-			)
-			for pid, body in ann_result.all():
-				bodies_by_photo.setdefault(pid, []).append(body)
+		bodies_by_photo = await annotation_bodies(db, [row[0].id for row in photo_results])
 
 		photos_data = []
 		next_cursor = None
@@ -298,3 +305,98 @@ async def get_best_photos(
 			status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
 			detail="Failed to get best-of photos"
 		)
+
+
+# "Best photos around" (the strip on /photo/<uid>): how far to look, and the
+# renditions a card shows. Only those leave the server — the page's load data
+# is serialized into the HTML, and Google credits image URLs found there to the
+# page that carries them (see gridSizesOnly in the /bestof server load).
+NEAR_RADIUS_M = 10_000
+NEAR_MAX_LIMIT = 12
+NEAR_CARD_SIZES = ('320_crop', '320')
+
+
+@router.get("/near/{photo_id}")
+async def get_best_photos_near(
+	request: Request,
+	photo_id: str,
+	limit: int = 6,
+	db: AsyncSession = Depends(get_db),
+	current_user: Optional[User] = Depends(get_current_user_optional_ssr)
+):
+	"""The best-ranked photos around a photo, for the strip on its page.
+
+	Candidates are the /bestof ranking (ranking_terms / ranked: score > 0) within
+	NEAR_RADIUS_M of the photo, public, not the photo itself. Ordered by
+	score / (1 + km)²: "around" means around. With the linear 1 + km, the
+	city's most famous panorama (Prosecké skály, score 167) took third place
+	in strips 9–10 km away, so every Prague strip would have shown it — the
+	same few links everywhere instead of the local views. Squared, a good view
+	2 km away (22 → 2.4) beats it at 9 km (167 → 1.7), and the photos
+	next door lead. The radius only bounds the search; the weighting ranks.
+
+	Empty — not 404 — for a photo that is missing, private or has no position:
+	the strip is an extra on a page that handles those cases itself.
+	"""
+	await general_rate_limiter.enforce_rate_limit(request, 'public_read', current_user)
+	limit = max(1, min(int(limit), NEAR_MAX_LIMIT))
+
+	anchor = (
+		select(Photo.geometry)
+		.where(Photo.id == photo_id, Photo.deleted == False, Photo.is_public == True, Photo.geometry.isnot(None))
+		.scalar_subquery()
+	)
+	distance_m = func.ST_Distance(cast(Photo.geometry, Geography), cast(anchor, Geography))
+	thumbs_up_sub, annotation_sub, score_raw = ranking_terms()
+	km = 1.0 + distance_m / 1000.0
+	weighted = score_raw / (km * km)
+
+	query = (
+		ranked(
+			select(
+				Photo,
+				ST_Y(Photo.geometry).label('latitude'),
+				ST_X(Photo.geometry).label('longitude'),
+				score_raw.label('score'),
+				distance_m.label('distance_m'),
+			),
+			thumbs_up_sub, annotation_sub, score_raw,
+		)
+		.where(
+			Photo.id != photo_id,
+			Photo.is_public == True,
+			Photo.processing_status == 'completed',
+			Photo.geometry.isnot(None),
+			func.ST_DWithin(cast(Photo.geometry, Geography), cast(anchor, Geography), NEAR_RADIUS_M),
+		)
+		# ranked() ordered by score alone; the strip wants it weighted by distance
+		.order_by(None)
+		.order_by(weighted.desc(), Photo.id.desc())
+		.limit(limit)
+	)
+	query = apply_hidden_content_filters(query, current_user.id if current_user else None, 'hillview')
+	rows = (await db.execute(query)).all()
+
+	bodies_by_photo = await annotation_bodies(db, [row[0].id for row in rows])
+	photos = []
+	for photo, latitude, longitude, score, dist in rows:
+		sizes = photo.sizes if isinstance(photo.sizes, dict) else {}
+		photos.append({
+			"id": photo.id,
+			"uid": f"hillview-{photo.id}",
+			"title": photo.title,
+			"description": photo.description,
+			"place_name": photo.place_name,
+			"original_filename": photo.original_filename,
+			"latitude": latitude,
+			"longitude": longitude,
+			"bearing": photo.compass_angle,
+			"sizes": {k: v for k, v in sizes.items() if k in NEAR_CARD_SIZES},
+			"score": int(score) if score else 0,
+			"distance_m": round(dist) if dist is not None else None,
+			"annotations": bodies_by_photo.get(photo.id, []),
+		})
+	return {
+		"photos": photos,
+		"viewer_id": current_user.id if current_user else None,
+	}

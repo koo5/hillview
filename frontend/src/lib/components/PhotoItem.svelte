@@ -3,7 +3,7 @@
 	import { app } from '$lib/data.svelte';
 	import { clearFilters } from '$lib/components/filters-modal/filtersStore';
 	import type { PhotoItemData } from '$lib/types/photoItemTypes';
-	import { displayTitle } from '$lib/photoDisplay';
+	import { annotationsFromBodies, displayTitle } from '$lib/photoDisplay';
 	import { formatDateTime } from '$lib/dateUtils';
 	import { ChevronDown } from 'lucide-svelte';
 
@@ -18,6 +18,10 @@
 
 	// State
 	let detailsExpanded = false;
+
+	// Same title the photo's own page shows, when the payload carries the
+	// annotation bodies; without them a generated title reads as 0 labels.
+	$: title = displayTitle(photo, annotationsFromBodies(photo.annotations));
 
 	// Helper functions
 	function getPhotoUrl(photo: PhotoItemData): string {
@@ -69,7 +73,7 @@
 	>
 		<img
 			src={getPhotoUrl(photo)}
-			alt={displayTitle(photo)}
+			alt={title}
 			loading="lazy"
 			data-testid="photo-thumbnail"
 		/>
@@ -83,7 +87,7 @@
 	<div class="photo-info">
 		<h3 class="filename">
 			<a class="title-link" href={detailUrl} data-testid="photo-item-title-link">
-				{preferTitle ? displayTitle(photo) : photo.original_filename}
+				{preferTitle ? title : photo.original_filename}
 			</a>
 		</h3>
 

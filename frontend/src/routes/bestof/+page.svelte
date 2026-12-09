@@ -12,7 +12,7 @@
 	import PhotoHead from '$lib/components/PhotoHead.svelte';
 	import { HILLVIEW_BASE_URL } from '$lib/urlUtilsServer';
 	import { app } from '$lib/data.svelte';
-	import { buildAnnotationSummary, titleUsesPlace, type PhotoAnnotation } from '$lib/photoDisplay';
+	import { annotationsFromBodies, buildAnnotationSummary, titleUsesPlace } from '$lib/photoDisplay';
 
 	interface BestOfPhoto {
 		id: string;
@@ -40,10 +40,7 @@
 	// alike; the count alone carries none of it). Longer budget than the meta
 	// description: grid cards have the room.
 	function photoSummary(photo: BestOfPhoto): string {
-		const anns = (photo.annotations ?? []).map(
-			(body, i) => ({ id: String(i), body, owner_username: null, created_at: null }) as PhotoAnnotation
-		);
-		return buildAnnotationSummary(anns, 220);
+		return buildAnnotationSummary(annotationsFromBodies(photo.annotations), 220);
 	}
 
 	export let data:

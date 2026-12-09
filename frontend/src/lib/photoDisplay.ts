@@ -1,5 +1,5 @@
 import { HILLVIEW_BASE_URL, constructUserProfileUrl } from './urlUtilsServer';
-import { isCoordsOnly, splitOnCoords } from './utils/coordParser';
+import { firstCoords, isCoordsOnly, splitOnCoords } from './utils/coordParser';
 import { parseInstant, formatDate as isoFormatDate, formatDateTimeZoned } from './dateUtils';
 
 export interface PhotoSize {
@@ -7,6 +7,47 @@ export interface PhotoSize {
 	width: number;
 	height: number;
 	path?: string;
+}
+
+/** One card of the "best photos around" strip (GET /api/bestof/near/{id}). */
+export interface NearbyPhoto {
+	id: string;
+	uid: string;
+	title: string | null;
+	description: string | null;
+	place_name: string | null;
+	original_filename: string | null;
+	latitude: number | null;
+	longitude: number | null;
+	bearing: number | null;
+	// card renditions only: 320_crop, 320
+	sizes: Record<string, PhotoSize>;
+	score: number;
+	distance_m: number | null;
+	// effective annotation bodies, so the card's generated title matches the photo's own page
+	annotations: string[];
+}
+
+/** "400 m" / "2.3 km" — how far a nearby photo is. */
+export function formatDistance(meters: number | null | undefined): string {
+	if (meters == null) return '';
+	return meters < 1000 ? `${Math.round(meters / 10) * 10} m` : `${(meters / 1000).toFixed(1)} km`;
+}
+
+const COMPASS_POINTS = [
+	'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',
+	'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'
+];
+
+/**
+ * 16-point compass direction of a bearing in degrees ("SE", "SSE"), or '' when
+ * unknown. Sixteen, not eight: panoramas shot from one spot are often a few
+ * tens of degrees apart (145° and 156° are both "SE" on eight points).
+ */
+export function compassPoint(bearing: number | null | undefined): string {
+	if (bearing == null || !Number.isFinite(bearing)) return '';
+	const normalized = ((bearing % 360) + 360) % 360;
+	return COMPASS_POINTS[Math.round(normalized / 22.5) % 16];
 }
 
 export interface PublicPhoto {
@@ -185,7 +226,15 @@ export function buildPhotoImageJsonLd(
 	// contentUrl: highest-res variant we'd hand a crawler (capped below 'full',
 	// which can be 8192px for panoramas). thumbnailUrl: the smallest.
 	const content = pickLargestImage(photo, 2048);
-	const thumb = pickSmallestImage(photo);
+	// A panorama's plain renditions are strips (2048×138 for Dívčí hrady): a
+	// search-result thumbnail cut from one is a sliver of sky, so for those the
+	// thumbnail is the 4:3 crop and the page names its 1.9:1 crop as the image
+	// that represents it. Google Images had credited exactly that crop to
+	// /bestof (via its serialized load data), and showed no result thumbnail
+	// for the panorama's own page. Ordinary photos keep their plain renditions.
+	const isStrip = !!content && content.height > 0 && content.width / content.height > 2;
+	const thumb = (isStrip && photo.sizes?.['320_crop']) || pickSmallestImage(photo);
+	const representative = photo.sizes?.['3840_crop'] ?? photo.sizes?.['1200_crop'] ?? null;
 	// Every Hillview photo carries governing terms — either a reusable license
 	// (CC BY-SA + OSM) or 'arr' (all rights reserved apart from the same OSM
 	// mapping grant, i.e. licensable for anything else only by arranging it
@@ -198,8 +247,12 @@ export function buildPhotoImageJsonLd(
 	const licensePage = `${HILLVIEW_BASE_URL}/licensing`;
 	const contactPage = `${HILLVIEW_BASE_URL}/contact`;
 	const hasGeo = photo.latitude != null && photo.longitude != null;
-	// schema.org Place: the reverse-geocoded place name plus the coordinates of
-	// where the photo was taken. Either part may be absent.
+	// Two different places, and schema.org keeps them apart: locationCreated is
+	// where the work was made — the camera: the reverse-geocoded area it stood in
+	// plus its coordinates, either part may be absent — and contentLocation is
+	// what the image DEPICTS. They used to share contentLocation, so the Dívčí
+	// hrady panorama claimed to depict Dívčí hrady; it shows Prague, FROM there.
+	// The depicted places are the annotated landmarks that carry a position.
 	const place =
 		photo.place_name || hasGeo
 			? {
@@ -214,6 +267,7 @@ export function buildPhotoImageJsonLd(
 	// annotations name — deduped case-insensitively across both. These describe
 	// what's actually in the frame (a topical/geographic signal for the image),
 	// so a densely-annotated Prague pano reads unambiguously as a view *of Prague*.
+	const depicted = annotationPlaces(annotations);
 	const keywords = dedupeCaseInsensitive([
 		...(photo.keywords ?? []),
 		...annotationKeywords(annotations)
@@ -221,11 +275,19 @@ export function buildPhotoImageJsonLd(
 	return {
 		'@context': 'https://schema.org',
 		'@type': 'ImageObject',
+		// The page's main entity is this image, so `image` below is "an image on
+		// the main entity" — one of the three ways Google documents for naming a
+		// page's preferred thumbnail (with primaryImageOfPage and og:image).
+		mainEntityOfPage: photo.uid ? `${HILLVIEW_BASE_URL}/photo/${encodeURIComponent(photo.uid)}` : undefined,
 		name: displayTitle(photo, annotations),
 		description: photo.description || undefined,
 		keywords: keywords.length ? keywords : undefined,
 		contentUrl: content?.url || undefined,
 		thumbnailUrl: thumb?.url || undefined,
+		// The image that stands for the page (Google's "preferred image" hint);
+		// only the crops differ from contentUrl enough to be worth naming.
+		image: representative?.url || undefined,
+		representativeOfPage: true,
 		width: content?.width || undefined,
 		height: content?.height || undefined,
 		dateCreated: photo.captured_at || undefined,
@@ -243,7 +305,14 @@ export function buildPhotoImageJsonLd(
 		copyrightNotice: buildCopyrightNotice(photo),
 		license: license ? licensePage : undefined,
 		acquireLicensePage: license ? (isArr ? contactPage : licensePage) : undefined,
-		contentLocation: place
+		locationCreated: place,
+		contentLocation: depicted.length
+			? depicted.map((p) => ({
+					'@type': 'Place',
+					name: p.name,
+					geo: { '@type': 'GeoCoordinates', latitude: p.latitude, longitude: p.longitude }
+				}))
+			: undefined
 	};
 }
 
@@ -256,28 +325,68 @@ export function displayTitle(
 	},
 	annotations: PhotoAnnotation[] = []
 ): string {
-	// A user-written landmark label beats the raw camera filename (036A8750.webp,
-	// EOS dumps, emoji blobs) as the public title/h1/og:title. Annotations are the
-	// image's real caption when title + description are both empty, so prefer them
-	// before falling through to the filename. Grid callers pass no annotations and
-	// keep the old title/description/filename behaviour.
+	// Author-written text wins: title, else description. Everything below is a
+	// GENERATED title for the ~all photos that have neither, and it is also the
+	// anchor text of the link to the photo's page on /bestof and /activity — so
+	// it must say what the page is, and claim no more than that.
 	//
-	// The reverse-geocoded place ("Sedlec, Kutná Hora") replaces the machine
-	// filename, which is worse than nothing here — on /bestof and /activity it is
-	// also the anchor text of the link to the photo's page, so it was telling
-	// search engines that page is about "hillview_photo_1786290382280.jpg".
-	// place_name is populated out-of-band by backfill_places.py (the `places`
-	// compose service).
+	// The reverse-geocoded place ("Sedlec, Kutná Hora") is the area the CAMERA
+	// stood in — Nominatim's address breakdown, finest named level first
+	// (derive_place in backfill_places.py, the `places` compose service). It
+	// replaced the machine filename, which told search engines the page was about
+	// "hillview_photo_1786290382280.jpg" — but used bare, it claimed the frame
+	// was OF the place: a random path shot titled "Dívčí hrady, Praha" outranked
+	// the actual Dívčí hrady panorama for that query. Hence the honest prefixes:
 	//
-	// A landmark and a place answer different questions — what is in the frame
-	// vs where it was taken — so when only annotations caption the photo (half of
-	// the annotated ones carry no title or description) they are joined rather
-	// than ranked: "Chrám svaté Barbory — Sedlec, Kutná Hora". Author-written text
-	// gets no such suffix; it is a caption already.
-	const { landmark, place, fallback } = titleParts(photo, annotations);
+	//   2+ distinct annotation labels → "View from <place>": annotators label
+	//     what is visible FROM the spot, often kilometres away (26 labels on one
+	//     Zlíchov view).
+	//   0–1 labels → "Photo in <place>": a lone label is as often a random
+	//     thing ("kocka", "měsíc") as a subject, so it proves nothing. "In", not
+	//     "near": the place contains the spot — a centre-of-Prague frame whose
+	//     finest level is the city read "Photo near Praha", plainly wrong.
+	//
+	// The labels themselves are not in the title — picking the first of 26 made
+	// "Teplarna malesice — Zlíchov, Praha" headline a view that merely includes
+	// it. They live in the description and JSON-LD keywords, as a list.
+	//
+	// Without a place, the old order stands: first label, filename, 'Photo'.
+	// Grid callers that have no annotations get the 0-label reading.
+	const { fallback, place, labelCount } = titleParts(photo, annotations);
 	if (fallback !== undefined) return fallback;
-	if (landmark && place) return `${landmark} — ${place}`;
-	return landmark || place || 'Photo';
+	return labelCount >= VIEW_MIN_LABELS ? `View from ${place}` : `Photo in ${place}`;
+}
+
+// Distinct annotation labels from which a generated title calls the photo a
+// view rather than a photo (see displayTitle).
+const VIEW_MIN_LABELS = 2;
+
+/**
+ * Distinct labels a photo's annotations name: one per annotation (its first
+ * meaningful text segment — the name slot), de-duplicated case-insensitively.
+ * Unlike annotationKeywords, an annotation listing aliases ("A | B") counts once.
+ */
+export function distinctAnnotationLabels(annotations: PhotoAnnotation[] = []): string[] {
+	const labels: string[] = [];
+	for (const a of annotations) {
+		if (!a.body) continue;
+		const first = parseAnnotationBody(a.body)
+			.filter((s) => s.kind === 'text')
+			.map((s) => meaningfulAnnotationText(s.value))
+			.find(Boolean);
+		if (first) labels.push(first);
+	}
+	return dedupeCaseInsensitive(labels);
+}
+
+/**
+ * Annotations from bare body strings — the shape list endpoints (/bestof) ship
+ * them in — for the helpers here that take PhotoAnnotation[].
+ */
+export function annotationsFromBodies(bodies: string[] | null | undefined): PhotoAnnotation[] {
+	return (bodies ?? []).map(
+		(body, i) => ({ id: String(i), body, owner_username: null, created_at: null }) as PhotoAnnotation
+	);
 }
 
 /**
@@ -295,19 +404,24 @@ export function titleUsesPlace(
 	return !!titleParts(photo, annotations).place;
 }
 
+// The title resolution displayTitle and titleUsesPlace share. Either `fallback`
+// is the whole title (author text, or the no-place chain), or the title is
+// generated from `place` + `labelCount`.
 function titleParts(
 	photo: Parameters<typeof displayTitle>[0],
 	annotations: PhotoAnnotation[]
-): { landmark: string; place: string; fallback?: string } {
-	const none = { landmark: '', place: '' };
+): { place: string; labelCount: number; fallback?: string } {
+	const none = { place: '', labelCount: 0 };
 	if (photo.title) return { ...none, fallback: photo.title };
 	if (photo.description) return { ...none, fallback: photo.description };
-	const landmark = firstAnnotationText(annotations);
 	const place = photo.place_name || '';
-	if (!landmark && !place && photo.original_filename) {
-		return { ...none, fallback: photo.original_filename };
+	if (!place) {
+		return {
+			...none,
+			fallback: firstAnnotationText(annotations) || photo.original_filename || 'Photo'
+		};
 	}
-	return { landmark, place };
+	return { place, labelCount: distinctAnnotationLabels(annotations).length };
 }
 
 export function parseAnnotationBody(body: string | null | undefined): AnnotationBodySegment[] {
@@ -386,9 +500,51 @@ export function dedupeCaseInsensitive(values: string[]): string[] {
 	return out;
 }
 
-/** `<title>` / og:title for a photo: its display title suffixed with the site name. */
+// Google shows ~60 characters of a result title before cutting
+const HEAD_TITLE_BUDGET = 65;
+
+/**
+ * `<title>` / og:title for a photo. The display title stays the concise label
+ * (h1, /bestof card); the head title is what a search result headlines, so for
+ * an author-titled photo it may say more, from the photo's own data only:
+ *
+ *   - the place, when it merely extends the title: "Dívčí hrady" + place
+ *     "Dívčí hrady, Praha" → "Dívčí hrady, Praha". A place that would add a
+ *     different name is left out — guessing combinations is keyword stuffing.
+ *   - the description, when it reads as a subtitle within the budget:
+ *     "Dívčí hrady, Praha – pohled na Prahu".
+ *
+ * No " - Hillview" suffix: Google shows the site name in its own slot (the
+ * homepage's WebSite JSON-LD), share cards get it from og:site_name, and in the
+ * title it only spent ~11 of the visible characters.
+ */
 export function buildHeadTitle(photo: PublicPhoto, annotations: PhotoAnnotation[] = []): string {
-	return `${displayTitle(photo, annotations)} - Hillview`;
+	if (!photo.title) return displayTitle(photo, annotations);
+	const base = headTitleBase(photo);
+	// A sentence's full stop reads oddly at the end of a headline; an author's
+	// "..." is deliberate and stays.
+	const description = photo.description?.trim().replace(/(?<!\.)\.$/, '');
+	if (description && description !== base) {
+		const withDescription = `${base} – ${description}`;
+		if (withDescription.length <= HEAD_TITLE_BUDGET) return withDescription;
+	}
+	return base;
+}
+
+// The author title, or the place name when that is the title plus more ", …".
+function headTitleBase(photo: { title?: string | null; place_name?: string | null }): string {
+	const title = (photo.title ?? '').trim();
+	const place = (photo.place_name ?? '').trim();
+	if (title && place.toLowerCase().startsWith(`${title.toLowerCase()}, `)) return place;
+	return title;
+}
+
+/**
+ * Whether the head title (not the visible heading) draws on the geocoded place
+ * — the photo page credits OpenStreetMap for either. See titleUsesPlace.
+ */
+export function headTitleUsesPlace(photo: { title?: string | null; place_name?: string | null }): boolean {
+	return !!photo.title && headTitleBase(photo) !== (photo.title ?? '').trim();
 }
 
 /**
@@ -404,8 +560,61 @@ export function buildHeadTitle(photo: PublicPhoto, annotations: PhotoAnnotation[
  * unlinked ones fill the remaining budget. Near-connector-free format on
  * purpose: labels arrive in the photo's language while the UI is English,
  * and a bare comma list reads fine in both.
+ *
+ * `counted`: lead with what the list IS — "17 labeled landmarks: A, B, …" —
+ * for search snippets and the line under the photo's heading. Read cold, a
+ * bare list of place names is a tag dump; the count is the thing that sets an
+ * annotated view apart, in one honest number. Only from VIEW_MIN_LABELS
+ * labels on (a lone label proves nothing, see displayTitle), and the tail
+ * becomes ", …" since the count already says how many are left out. The
+ * prefix comes out of the same budget.
  */
-export function buildAnnotationSummary(annotations: PhotoAnnotation[] = [], budget = 150): string {
+// The name slot may carry an embedded position ("Kostel sv. Štěpána (Malín)
+// 49.966892, 15.305111") — display keeps it, a summary or a Place name doesn't.
+function stripCoords(text: string): string {
+	return splitOnCoords(text)
+		.filter((r) => r.type === 'text')
+		.map((r) => r.value)
+		.join(' ')
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
+/**
+ * The landmarks a photo's annotations both name AND position: one per
+ * annotation whose text segments carry a coordinate pair — in the name slot
+ * ("Kostel sv. Štěpána (Malín) 49.966892, 15.305111") or a segment of their own
+ * ("Izomat|49.9561603N, 15.2874025E"). The first pair wins. Labels without a
+ * position stay keywords only: a Place we cannot locate says nothing a keyword
+ * doesn't. De-duplicated by name, case-insensitively.
+ */
+export function annotationPlaces(
+	annotations: PhotoAnnotation[] = []
+): { name: string; latitude: number; longitude: number }[] {
+	const out: { name: string; latitude: number; longitude: number }[] = [];
+	const seen = new Set<string>();
+	for (const a of annotations) {
+		if (!a.body) continue;
+		const texts = parseAnnotationBody(a.body)
+			.filter((s) => s.kind === 'text')
+			.map((s) => s.value);
+		const raw = texts.map((t) => meaningfulAnnotationText(t)).find(Boolean);
+		const name = raw ? stripCoords(raw) : '';
+		const coords = texts.map((t) => firstCoords(t)).find(Boolean);
+		if (!name || !coords) continue;
+		const key = name.toLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push({ name, latitude: coords.lat, longitude: coords.lon });
+	}
+	return out;
+}
+
+export function buildAnnotationSummary(
+	annotations: PhotoAnnotation[] = [],
+	budget = 150,
+	{ counted = false }: { counted?: boolean } = {}
+): string {
 	const linked: string[] = [];
 	const unlinked: string[] = [];
 	for (const a of annotations) {
@@ -416,19 +625,16 @@ export function buildAnnotationSummary(annotations: PhotoAnnotation[] = [], budg
 			.map((s) => meaningfulAnnotationText(s.value))
 			.find(Boolean);
 		if (!raw) continue;
-		// The name slot may carry an embedded position ("Kostel sv. Štěpána
-		// (Malín) 49.966892, 15.305111") — display keeps it, a summary doesn't.
-		const label = splitOnCoords(raw)
-			.filter((r) => r.type === 'text')
-			.map((r) => r.value)
-			.join(' ')
-			.replace(/\s+/g, ' ')
-			.trim();
+		const label = stripCoords(raw);
 		if (!label) continue;
 		(segments.some((s) => s.kind === 'link') ? linked : unlinked).push(label);
 	}
 	const labels = dedupeCaseInsensitive([...linked, ...unlinked]);
 	if (!labels.length) return '';
+
+	const framed = counted && labels.length >= VIEW_MIN_LABELS;
+	const prefix = framed ? `${labels.length} labeled landmarks: ` : '';
+	budget -= prefix.length;
 
 	const taken: string[] = [];
 	let length = 0;
@@ -440,7 +646,8 @@ export function buildAnnotationSummary(annotations: PhotoAnnotation[] = [], budg
 		length += cost;
 	}
 	const rest = labels.length - taken.length;
-	return taken.join(', ') + (rest > 0 ? ` +${rest}` : '');
+	const tail = rest > 0 ? (framed ? ', …' : ` +${rest}`) : '';
+	return prefix + taken.join(', ') + tail;
 }
 
 // Google renders roughly this many characters of a description before cutting
@@ -465,10 +672,20 @@ export function buildHeadDescription(
 ): string {
 	if (photo.description) {
 		const room = SNIPPET_BUDGET - photo.description.length - ' • '.length;
-		const summary = room >= 30 ? buildAnnotationSummary(annotations, room) : '';
+		const summary = room >= 30 ? buildAnnotationSummary(annotations, room, { counted: true }) : '';
 		return summary ? `${photo.description} • ${summary}` : photo.description;
 	}
-	const parts = [photo.place_name, buildAnnotationSummary(annotations)].filter(Boolean);
+	const summary = buildAnnotationSummary(annotations, 150, { counted: true });
+	// Nothing but a place: a description equal to the title is one Google
+	// discards for page text ("By @…; Location …; License …" — see
+	// data-nosnippet on the photo page). Say what the title doesn't: when, and
+	// which way. UTC date straight off the stamp, so server and client agree.
+	if (photo.place_name && !summary) {
+		const day = /^\d{4}-\d{2}-\d{2}/.exec(photo.captured_at ?? '')?.[0];
+		const facing = compassPoint(photo.bearing);
+		return `Photo taken in ${photo.place_name}${day ? ` on ${day}` : ''}${facing ? `, facing ${facing}` : ''}.`;
+	}
+	const parts = [photo.place_name, summary].filter(Boolean);
 	if (parts.length) return parts.join(' — ');
 	if (photo.latitude != null && photo.longitude != null) {
 		return `${photo.latitude.toFixed(4)}, ${photo.longitude.toFixed(4)}`;
