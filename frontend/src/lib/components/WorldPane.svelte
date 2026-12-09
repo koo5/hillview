@@ -19,7 +19,10 @@
 	import { externalBaseUrl } from '$lib/urlUtils';
 	import { shareLink } from '$lib/shareUtils';
 	import { TAURI } from '$lib/tauri';
+	import { perfReporter } from '$lib/worldPerf';
 
+	/** how the scene keeps up on this device, a few reports a visit (ea31) */
+	const onperf = perfReporter();
 	const initialView = untrack(() => parseWorldViewParams(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)));
 	let pitch = $state(initialView.pitch);
 	/** the first view stands 20 m over the ground, not at a standing 2 m (the operator, 11-10) */
@@ -74,6 +77,7 @@
 			atlasUrl={atlasUrl ?? undefined}
 			{atlasChannels}
 			{authoredModels}
+			{onperf}
 			testid="world-scene"
 		/>
 	{/if}
