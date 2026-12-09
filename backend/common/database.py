@@ -1,4 +1,4 @@
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.orm import sessionmaker, Session
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
@@ -35,6 +35,17 @@ POOL_RECYCLE = int(os.getenv("DB_POOL_RECYCLE", "3600"))  # Recycle connections 
 # that wants to prove the mechanism on a short fuse.
 IDLE_IN_TXN_TIMEOUT_MS = os.getenv("DB_IDLE_IN_TXN_TIMEOUT_MS", "300000")
 _CONNECT_ARGS = {"server_settings": {"idle_in_transaction_session_timeout": IDLE_IN_TXN_TIMEOUT_MS}}
+
+
+async def exempt_from_idle_txn_guardrail(db) -> None:
+	"""Lift the guardrail above for the CURRENT transaction only. SET LOCAL ends at
+	commit/rollback, so a connection never goes back to the pool still exempt. For the
+	debug bulk wipes (clear-database, recreate-test-users): a deliberate, serialized
+	operation that may hold a snapshot while Python walks every photo row is not the
+	leaked transaction the guardrail hunts, and killing it mid-wipe leaves the
+	database half-cleared. Call it as the transaction's first statement, or any
+	statement before the long gap: it starts the transaction if none is open."""
+	await db.execute(text("SET LOCAL idle_in_transaction_session_timeout = 0"))
 
 # Only create async engine if not in alembic sync mode
 if not os.getenv("ALEMBIC_SYNC_MODE"):

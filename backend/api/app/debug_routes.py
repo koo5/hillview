@@ -63,10 +63,10 @@ async def recreate_test_users():
 async def clear_database():
 	from sqlalchemy import select, text
 	import auth
-	from common.database import SessionLocal, engine
-	from common.models import User, Photo
+	from common.database import SessionLocal, engine, exempt_from_idle_txn_guardrail
+	from common.models import User
 	from mapillary_routes import clear_mapillary_cache_tables
-	from photos import delete_photo_files_for_artifacts, photo_artifacts
+	from photos import delete_photo_files_for_artifacts, photo_artifacts, photo_artifact_columns
 
 	# Serialize concurrent clear-database calls with an EXPLICIT session-level advisory
 	# lock. The old serialization was accidental — the sync file sweep blocked the event
@@ -97,7 +97,8 @@ async def clear_database():
 
 			# Orphaned photos (no owner): capture sizes, end the read txn, sweep, then delete.
 			async with SessionLocal() as db:
-				orphan_sizes = [photo_artifacts(p) for p in (await db.execute(select(Photo))).scalars().all()]
+				await exempt_from_idle_txn_guardrail(db)
+				orphan_sizes = [photo_artifacts(r) for r in (await db.execute(select(*photo_artifact_columns()))).all()]
 				await db.rollback()
 			orphaned_photos_deleted = 0
 			if orphan_sizes:

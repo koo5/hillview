@@ -2,13 +2,12 @@ import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
 import { configureSources } from './helpers/sourceHelpers';
 import { uploadTestPhotosWithLocation } from './helpers/photoUpload';
-import { recreateTestUsers, loginAsTestUser } from './helpers/testUsers';
+import { recreateTestUsers, loginAsTestUser, clearDatabase } from './helpers/testUsers';
 import { collectErrors } from './helpers/consoleLogging';
 import {
   createMockMapillaryData,
   setMockMapillaryData,
 } from './helpers/mapillaryMocks';
-import { BACKEND_URL } from './helpers/adminAuth';
 
 test.describe('Photo UID Functionality', () => {
 
@@ -87,7 +86,7 @@ test.describe('Photo UID Functionality', () => {
 
     test('should enable mapillary source when mapillary photo uid is in URL', async ({ page }) => {
       // Mock the Mapillary backend so enabling the source doesn't fan out to the real API.
-      await page.request.post(`${BACKEND_URL}/api/debug/clear-database`);
+      await clearDatabase();
       await setMockMapillaryData(page, createMockMapillaryData());
 
       const { errors } = collectErrors(page);

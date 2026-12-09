@@ -892,6 +892,11 @@ async def delete_users_by_usernames(db: AsyncSession, usernames: list[str]) -> d
 	}
 
 	try:
+		# Only the debug bulk wipes call this, and on a full database they hold this
+		# read snapshot for a while: not a leak, so the guardrail must not kill it.
+		from common.database import exempt_from_idle_txn_guardrail
+		await exempt_from_idle_txn_guardrail(db)
+
 		# First, get user IDs for the specified usernames
 		user_ids_query = select(User.id).where(User.username.in_(usernames))
 		user_ids_result = await db.execute(user_ids_query)
@@ -904,13 +909,13 @@ async def delete_users_by_usernames(db: AsyncSession, usernames: list[str]) -> d
 			# or the idle-txn guardrail would kill this very operation. Files are
 			# deleted best-effort here (as before): the DB rows go regardless, and
 			# clear-database's wholesale directory sweep is the local catch-all.
-			photos_query = select(Photo).where(Photo.owner_id.in_(user_ids))
+			from photos import delete_photo_files_for_artifacts, photo_artifacts, photo_artifact_columns
+			photos_query = select(*photo_artifact_columns()).where(Photo.owner_id.in_(user_ids))
 			photos_result = await db.execute(photos_query)
-			from photos import delete_photo_files_for_artifacts, photo_artifacts
 			# Artifact RECORDS, not bare `sizes` dicts — a photo also references
 			# standalone artifact URLs (imu_samples_url), and capturing only
 			# `sizes` leaked one file per deleted photo. See photo_artifacts.
-			all_artifacts = [photo_artifacts(photo) for photo in photos_result.scalars().all()]
+			all_artifacts = [photo_artifacts(row) for row in photos_result.all()]
 			await db.rollback()  # end the read snapshot; nothing written yet
 
 			if all_artifacts:
@@ -918,6 +923,7 @@ async def delete_users_by_usernames(db: AsyncSession, usernames: list[str]) -> d
 				logger.info(f"Deleted {deleted_files_count}/{len(all_artifacts)} photo files for users: {usernames}")
 
 			# Now the DB deletes, in a fresh short write transaction.
+			await exempt_from_idle_txn_guardrail(db)  # the rollback ended the first exemption
 			photo_delete_stmt = delete(Photo).where(Photo.owner_id.in_(user_ids))
 			photo_result = await db.execute(photo_delete_stmt)
 			summary["photos_deleted"] = photo_result.rowcount

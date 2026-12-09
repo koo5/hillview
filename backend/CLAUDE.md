@@ -65,7 +65,10 @@ dev database with whatever else is in it, so a test that asserts on global
 state clears the database itself (`clear_test_database` in `tests/utils/test_utils.py`).
 
 HTTPX helpers and the shared API client use the 60-second functional-request
-default in `tests/utils/timeouts.py`. Explicit request overrides and the polling
+default in `tests/utils/timeouts.py`, except the two debug wipes
+(`clear-database`, `recreate-test-users`), which wait indefinitely: a client that
+gives up cancels the wipe and rolls it back. A failed wipe ends the whole run
+(`pytest.exit`), not just the test. Explicit request overrides and the polling
 client's short per-attempt timeout remain separate from its overall processing
 deadline.
 
@@ -107,6 +110,28 @@ curl -H "Authorization: Bearer <jwt_token>" http://localhost:8055/api/photos
 ```bash
 docker exec -it hillview_postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
+
+### Resetting the dev database
+
+To get back to an empty database, e.g. after loading a prod dump and before
+running the tests, drop it and let the migrations rebuild it. That needs no list
+of tables, and it also discards any schema the dump or another branch left
+behind. `clear-database` deletes row by row and is the slow way on a full
+database.
+
+```bash
+docker exec hillview_postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
+../compose.sh restart api    # prestart.sh runs `alembic upgrade heads` on the empty database
+```
+
+- Drop the database, not the postgres volume: the cluster also holds `umami`.
+- Roles are cluster-wide and survive. Migrations 033/040 re-grant `panoramax_ro`
+  because the role exists; `scripts/provision_panoramax_role.sh` re-applies the
+  grants if Panoramax reads fail.
+- Migration 001 creates `postgis`. The tiger geocoder, topology and
+  `fuzzystrmatch` extensions that the image's initdb also installed do not come
+  back, and nothing uses them.
+- The test suites create their users themselves (`recreate-test-users`).
 
 ### Migrations
 
