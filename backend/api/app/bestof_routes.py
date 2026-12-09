@@ -347,18 +347,39 @@ async def get_best_photos_near(
 		.scalar_subquery()
 	)
 	distance_m = func.ST_Distance(cast(Photo.geometry, Geography), cast(anchor, Geography))
+	# The radius test casts to geography, and idx_photos_geometry (GIST on the
+	# plain geometry) can't serve that cast: without this box every photo in the
+	# collection had its spheroid distance computed, and PostGIS costs that
+	# function so high that the plan crossed Postgres's JIT thresholds — which
+	# then spent seconds compiling (4.4 s seen on a full database; on a
+	# synthetic 70k-photo copy 2.5 s, of which 0.1 s was the query's own work).
+	# The box is the radius in degrees, a little generous on purpose (110 km per
+	# degree is under the real ~111), so the index narrows the search and
+	# ST_DWithin stays the exact test. Keep the anchor a subquery, not
+	# coordinates read first: a literal box gets a true row estimate, and that
+	# estimate times the PostGIS cost brought the JIT straight back. The cos()
+	# floor keeps the poles from dividing by zero; photos across the
+	# antimeridian are not looked for.
+	near_box = func.ST_Expand(
+		anchor,
+		NEAR_RADIUS_M / (110_000.0 * func.greatest(func.cos(func.radians(ST_Y(anchor))), 0.01)),
+		NEAR_RADIUS_M / 110_000.0,
+	)
 	thumbs_up_sub, annotation_sub, score_raw = ranking_terms()
 	km = 1.0 + distance_m / 1000.0
 	weighted = score_raw / (km * km)
 
+	# Rank on narrow columns and fetch the photo rows for the winners only: the
+	# ranking joins every candidate in the radius (~28k in the synthetic city
+	# centre), and carrying whole Photo rows (exif_data and all) through those
+	# hash joins spilled them to disk and doubled the time.
 	query = (
 		ranked(
 			select(
-				Photo,
-				ST_Y(Photo.geometry).label('latitude'),
-				ST_X(Photo.geometry).label('longitude'),
+				Photo.id,
 				score_raw.label('score'),
 				distance_m.label('distance_m'),
+				weighted.label('weighted'),
 			),
 			thumbs_up_sub, annotation_sub, score_raw,
 		)
@@ -367,6 +388,7 @@ async def get_best_photos_near(
 			Photo.is_public == True,
 			Photo.processing_status == 'completed',
 			Photo.geometry.isnot(None),
+			Photo.geometry.op('&&', is_comparison=True)(near_box),
 			func.ST_DWithin(cast(Photo.geometry, Geography), cast(anchor, Geography), NEAR_RADIUS_M),
 		)
 		# ranked() ordered by score alone; the strip wants it weighted by distance
@@ -375,6 +397,18 @@ async def get_best_photos_near(
 		.limit(limit)
 	)
 	query = apply_hidden_content_filters(query, current_user.id if current_user else None, 'hillview')
+	top = query.subquery('near_top')
+	query = (
+		select(
+			Photo,
+			ST_Y(Photo.geometry).label('latitude'),
+			ST_X(Photo.geometry).label('longitude'),
+			top.c.score,
+			top.c.distance_m,
+		)
+		.join(top, Photo.id == top.c.id)
+		.order_by(top.c.weighted.desc(), Photo.id.desc())
+	)
 	rows = (await db.execute(query)).all()
 
 	bodies_by_photo = await annotation_bodies(db, [row[0].id for row in rows])

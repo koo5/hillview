@@ -63,6 +63,14 @@ services:
       - checkpoint_completion_target=${POSTGRES_CHECKPOINT_COMPLETION_TARGET:-0.9}
       - -c
       - log_min_duration_statement=${POSTGRES_LOG_MIN_DURATION_STATEMENT:--1}
+      # JIT compiles a query when its estimated cost passes a threshold, and
+      # PostGIS declares its functions expensive so the planner reaches for the
+      # index — so a short query that calls them on many rows gets compiled, and
+      # with inlining that takes seconds (/api/bestof/near on a 70k-photo copy:
+      # 2.5 s, of which 0.1 s was the query's own work). The app's queries are
+      # short; a long analytical one can still `SET jit = on` for itself.
+      - -c
+      - jit=${POSTGRES_JIT:-off}
       # Not a knob: the Panoramax read API serves a collection's `updated` as
       # the time its row was committed (SEQUENCE_UPDATED in
       # backend/panoramax/app/main.py), and its /api/health fails without this.
