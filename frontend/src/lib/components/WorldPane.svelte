@@ -15,7 +15,7 @@
 	import { userMove } from '$lib/userMove';
 	import { atlasChannels, atlasUrl, authoredModels, earthChannel, earthUrl } from '$lib/world';
 	import { constructWorldShareUrl, parseWorldViewParams } from '$lib/worldViewUrl';
-	import { worldView } from '$lib/worldViewState';
+	import { worldMoving, worldView } from '$lib/worldViewState';
 	import { externalBaseUrl } from '$lib/urlUtils';
 	import { shareLink } from '$lib/shareUtils';
 	import { TAURI } from '$lib/tauri';
@@ -49,7 +49,10 @@
 		await shareLink(url, '3D view on Hillview', 'Check out this 3D view on Hillview');
 		return TAURI ? 'Link shared' : 'Share link copied to clipboard!';
 	}
-	onDestroy(() => worldView.set(null));
+	onDestroy(() => {
+		worldView.set(null);
+		worldMoving.set(false);
+	});
 </script>
 
 <div class="world-pane" data-testid="world-pane">
@@ -78,6 +81,7 @@
 			{atlasChannels}
 			{authoredModels}
 			{onperf}
+			onmoving={(moving) => worldMoving.set(moving)}
 			testid="world-scene"
 		/>
 	{/if}

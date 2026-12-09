@@ -4,7 +4,8 @@ import { PERF_INTERVAL_MS, PERF_PER_PAGE, perfData, perfReporter } from './world
 
 const burst: ScenePerf = {
 	frames: 40, ms: 900, gapP50: 17, gapP95: 60, gapMax: 140, cpuP50: 5, cpuP95: 12, cpuMax: 30, longTasks: null,
-	longTaskMs: null, calls: 300, triangles: 1_200_000, points: 2_000_000, layers: 'bare+ortho+names', dpr: 2,
+	longTaskMs: null, calls: 300, triangles: 1_200_000, points: 2_000_000, layers: 'bare+ortho+names',
+	quality: 'move0.75+no-aa+names-at-rest+terrain3-coarser-moving+photo1+clear-buildings', dpr: 2,
 	width: 1600, height: 900, software: true
 };
 

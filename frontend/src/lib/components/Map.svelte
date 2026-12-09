@@ -57,6 +57,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 	import {gpsOrientationEnabled} from "$lib/gpsOrientation.svelte";
 	import {enableSourceForPhotoUid, sources, showPhotoInfoWindow, togglePhotoInfoWindow} from "$lib/data.svelte.js";
 	import { simplePhotoWorker } from '$lib/simplePhotoWorker';
+	import { worldMoving } from '$lib/worldViewState';
 	import { turn_to_photo_to, app, sourceLoadingStatus, powerSavingActive } from "$lib/data.svelte.js";
 	import { updateGpsLocation, setLocationTracking, setLocationError, gpsLocation, locationTracking, lastKnownGpsLocation, backgroundLocationTracking, setBackgroundLocationTracking } from "$lib/location.svelte.js";
 	import { enterBackgroundTracking } from '$lib/userMove';
@@ -1861,7 +1862,8 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		void $overrideFilters; // track for reactivity
 		void $hunterMode; // track for reactivity
 		void currentMarkers; // re-apply after marker recreation
-		if (map && currentMarkers.length > 0) {
+		// the 3D view dragging the map along: graded once it rests (ea31), not at each of its steps
+		if (map && currentMarkers.length > 0 && !$worldMoving) {
 			optimizedMarkerSystem.updateGraying({
 				center: $spatialState.center,
 				range: $spatialState.range,
