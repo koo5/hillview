@@ -114,24 +114,17 @@ docker exec -it hillview_postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_
 ### Resetting the dev database
 
 To get back to an empty database, e.g. after loading a prod dump and before
-running the tests, drop it and let the migrations rebuild it. That needs no list
-of tables, and it also discards any schema the dump or another branch left
-behind. `clear-database` deletes row by row and is the slow way on a full
-database.
+running the tests:
 
 ```bash
-docker exec hillview_postgres sh -c 'dropdb -U "$POSTGRES_USER" --force "$POSTGRES_DB" && createdb -U "$POSTGRES_USER" "$POSTGRES_DB"'
-../compose.sh restart api    # prestart.sh runs `alembic upgrade heads` on the empty database
+../scripts/reset_dev_db.py     # shows what is in it and asks; --yes skips the question
 ```
 
-- Drop the database, not the postgres volume: the cluster also holds `umami`.
-- Roles are cluster-wide and survive. Migrations 033/040 re-grant `panoramax_ro`
-  because the role exists; `scripts/provision_panoramax_role.sh` re-applies the
-  grants if Panoramax reads fail.
-- Migration 001 creates `postgis`. The tiger geocoder, topology and
-  `fuzzystrmatch` extensions that the image's initdb also installed do not come
-  back, and nothing uses them.
-- The test suites create their users themselves (`recreate-test-users`).
+It drops the database and lets the api's prestart migrate a new one, then
+restarts whatever else uses it. `clear-database` deletes row by row and is the
+slow way on a full database. Why the database and not the postgres volume (the
+cluster also holds `umami`), and what does and does not survive (roles, the
+Panoramax grants, the extra PostGIS extensions): see the script's docstring.
 
 ### Migrations
 
