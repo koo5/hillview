@@ -20,12 +20,17 @@ export function perfData(p: ScenePerf): Data {
 }
 
 /** the scene's onperf for this page: sends a burst unless one went out less than PERF_INTERVAL_MS ago or the page has
- * sent PERF_PER_PAGE already */
+ * sent PERF_PER_PAGE already. A perf test's bursts (ScenePerf.bench) go each as `world3dBench`: the viewer asked for
+ * that run, and every move of it is the measurement */
 export function perfReporter(send: (event: string, data: Data) => void = track, now: () => number = Date.now):
 	(p: ScenePerf) => void {
 	let sent = 0;
 	let last = -Infinity;
 	return (p) => {
+		if (p.bench !== null) {
+			send('world3dBench', perfData(p));
+			return;
+		}
 		const t = now();
 		if (sent >= PERF_PER_PAGE || t - last < PERF_INTERVAL_MS) return;
 		sent++;

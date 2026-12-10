@@ -6,7 +6,7 @@ const burst: ScenePerf = {
 	frames: 40, ms: 900, gapP50: 17, gapP95: 60, gapMax: 140, cpuP50: 5, cpuP95: 12, cpuMax: 30, longTasks: null,
 	longTaskMs: null, calls: 300, triangles: 1_200_000, points: 2_000_000, layers: 'bare+ortho+names',
 	quality: 'move0.75+no-aa+names-at-rest+terrain3-coarser-moving+photo1+clear-buildings', dpr: 2,
-	width: 1600, height: 900, software: true
+	width: 1600, height: 900, software: true, bench: null
 };
 
 describe('world3dPerf', () => {
@@ -32,5 +32,16 @@ describe('world3dPerf', () => {
 			report(burst);
 		}
 		expect(sent.length).toBe(PERF_PER_PAGE);
+	});
+
+	it('a perf test sends every move, unthrottled, as world3dBench, its tag with it; the page\'s own count untouched', () => {
+		const sent: { event: string; bench: unknown }[] = [];
+		const report = perfReporter((event, data) => sent.push({ event, bench: data.bench }), () => 0);
+		for (let i = 0; i < PERF_PER_PAGE + 3; i++) report({ ...burst, bench: `r|defaults|move${i}` });
+		expect(sent.length).toBe(PERF_PER_PAGE + 3);
+		expect(sent.every((s) => s.event === 'world3dBench')).toBe(true);
+		expect(sent[0].bench).toBe('r|defaults|move0');
+		report(burst);
+		expect(sent.at(-1)!.event).toBe('world3dPerf');
 	});
 });
