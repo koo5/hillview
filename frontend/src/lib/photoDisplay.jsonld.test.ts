@@ -235,11 +235,15 @@ describe('buildPhotoImageJsonLd', () => {
 });
 
 describe('pickOgImage', () => {
-	it('falls back to a ~1200 raw size (not the 320 crop or 8192 full) when no 1.91:1 crop exists', () => {
-		// REAL_PHOTO is not wide enough for a 1200_crop, so OG lands on 1200.
+	it('without byte sizes, never the 1200 (a q97 portrait is ~1 MB, over WhatsApp\'s 600 KB)', () => {
+		// REAL_PHOTO has no 1200_crop and no 640: the widest plain size <= 640 is the 320
 		const og = pickOgImage(REAL_PHOTO);
-		expect(og?.url).toBe('https://h/opt/1200/x.webp');
-		expect(og?.width).toBe(1200);
+		expect(og?.url).toBe('https://h/opt/320/x.webp');
+		const with640 = {
+			...REAL_PHOTO,
+			sizes: { ...REAL_PHOTO.sizes, '640': { width: 640, height: 428, url: 'https://h/opt/640/x.webp' } }
+		} as unknown as PublicPhoto;
+		expect(pickOgImage(with640)?.url).toBe('https://h/opt/640/x.webp');
 	});
 
 	it('prefers the 1.91:1 crop when it exists', () => {
@@ -265,8 +269,9 @@ describe('pickOgImage', () => {
 		expect(pickOgImage(withLlm)?.url).toBe('https://h/opt/320/x.webp');
 	});
 
-	it('uses a legacy size (1024) for older photos that never got a 1200 variant', () => {
-		// ~10k photos predate the 1200 variant; OG must not skip to 8192 'full'.
+	it('takes the 640 of a legacy photo, and never skips to the 8192 full', () => {
+		// ~10k photos predate the 1200 variant and carry a 1024 (a 590 KB JPEG
+		// for one of them — just inside WhatsApp's limit; the 640 has margin).
 		const legacy = {
 			...REAL_PHOTO,
 			sizes: {
@@ -276,7 +281,48 @@ describe('pickOgImage', () => {
 				'320': { width: 320, height: 214, url: 'https://h/opt/320/x.webp' }
 			}
 		} as unknown as PublicPhoto;
-		expect(pickOgImage(legacy)?.url).toBe('https://h/opt/1024/x.webp');
+		expect(pickOgImage(legacy)?.url).toBe('https://h/opt/640/x.webp');
+		const { '640': _a, '320': _b, ...only1024 } = (legacy as any).sizes;
+		// every size over the cap: the smallest of them, not the 8192 full
+		expect(pickOgImage({ ...legacy, sizes: only1024 } as PublicPhoto)?.url).toBe('https://h/opt/1024/x.webp');
+	});
+
+	// The Čakovice portrait that got no WhatsApp thumbnail, with the byte sizes
+	// the worker now records (its real file sizes)
+	const measured = (extra: Record<string, unknown> = {}) =>
+		({
+			...REAL_PHOTO,
+			sizes: {
+				'320': { width: 320, height: 427, url: 'https://h/opt/320/x.webp', bytes: 120_818 },
+				'640': { width: 640, height: 853, url: 'https://h/opt/640/x.webp', bytes: 344_108 },
+				'640_llm': { width: 640, height: 853, url: 'https://h/opt/640_llm/x.webp', bytes: 344_108 },
+				'1200': { width: 1200, height: 1600, url: 'https://h/opt/1200/x.webp', bytes: 1_004_938 },
+				full: { width: 3000, height: 4000, url: 'https://h/opt/full/x.webp', bytes: 1_543_468 },
+				...extra
+			}
+		}) as unknown as PublicPhoto;
+
+	it('with byte sizes: the widest under 600 KB when nothing card-sized fits 300 KB', () => {
+		// 640 at 344 KB over the 320 at 120 KB: a 320 costs Facebook's large card
+		expect(pickOgImage(measured())?.url).toBe('https://h/opt/640/x.webp');
+	});
+
+	it('with byte sizes: a card-sized image under 300 KB first, the crop winning a width tie', () => {
+		const crop = { width: 1200, height: 630, url: 'https://h/opt/1200_crop/x.webp', bytes: 275_340 };
+		expect(pickOgImage(measured({ '1200_crop': crop }))?.url).toBe('https://h/opt/1200_crop/x.webp');
+		const light1200 = { width: 1200, height: 1600, url: 'https://h/opt/1200/x.webp', bytes: 275_340 };
+		expect(pickOgImage(measured({ '1200_crop': crop, '1200': light1200 }))?.url).toBe('https://h/opt/1200_crop/x.webp');
+	});
+
+	it('with byte sizes over every budget: the smallest file', () => {
+		const heavy = {
+			...REAL_PHOTO,
+			sizes: {
+				'1200': { width: 1200, height: 1600, url: 'https://h/opt/1200/x.webp', bytes: 1_000_000 },
+				full: { width: 3000, height: 4000, url: 'https://h/opt/full/x.webp', bytes: 1_500_000 }
+			}
+		} as unknown as PublicPhoto;
+		expect(pickOgImage(heavy)?.url).toBe('https://h/opt/1200/x.webp');
 	});
 });
 

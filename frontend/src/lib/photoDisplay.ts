@@ -7,6 +7,9 @@ export interface PhotoSize {
 	width: number;
 	height: number;
 	path?: string;
+	// Encoded file size, recorded by the worker since 2026-12-10 (_publish_webp);
+	// absent on older rows. See pickOgImage.
+	bytes?: number;
 }
 
 /** One card of the "best photos around" strip (GET /api/bestof/near/{id}). */
@@ -147,25 +150,67 @@ export function pickLargestImage(
 		.map(([, v]) => v);
 	if (!variants.length) return null;
 	const capped = variants.filter((v) => v.width <= maxWidth);
-	const pool = capped.length ? capped : variants;
-	return pool.reduce((best, v) => (v.width > best.width ? v : best));
+	if (capped.length) return capped.reduce((best, v) => (v.width > best.width ? v : best));
+	// every variant is over the cap: the smallest of them, as documented above
+	// (this used to return the LARGEST — an 8192 'full' — never hit while a 320
+	// existed, but wrong for any cap below the smallest stored width)
+	return variants.reduce((best, v) => (v.width < best.width ? v : best));
 }
 
+// og:image byte budget. WhatsApp drops a link-preview image over 600 KB (its
+// documented limit; a 590,796-byte JPEG still previewed) — folk wisdom says
+// ~300 KB is safer. A 1200 px portrait WebP at the worker's q97 is ~1 MB, and
+// every ordinary photo shared from the map got no thumbnail. Facebook's large
+// card wants >= 600 px wide (OG_CARD_WIDTH), WhatsApp >= 300 px.
+const OG_SOFT_BYTES = 300_000;
+const OG_HARD_BYTES = 600_000;
+const OG_MIN_WIDTH = 300;
+const OG_CARD_WIDTH = 600;
+// Without recorded sizes: the widest plain rendition this is safe for. The
+// 640 of a dense 640×853 portrait is 344 KB; the 1200 of the same photo 1 MB.
+const OG_UNMEASURED_MAX_WIDTH = 640;
+
 /**
- * og:image selection. Prefers the 1.91:1 social-card crop (1200x630) the worker
- * makes for wide-enough images; otherwise the largest raw variant up to ~1280px
- * — the og:image sweet spot (≈1200 wide) without handing a scraper a multi-MB
- * original.
+ * og:image selection — the image a share card (WhatsApp, Facebook, Mastodon)
+ * shows for a photo. Candidates: the 1.91:1 social-card crop (1200x630, which
+ * the worker makes for wide-enough images — the card's own shape) and the
+ * plain renditions at least OG_MIN_WIDTH wide; never the _llm analysis image,
+ * the grid/image-search crops, or a multi-MB original.
+ *
+ * With the worker's recorded byte sizes: the widest card-sized (>= 600 px)
+ * candidate under the soft budget; else the widest under the documented hard
+ * one — a 640 at 344 KB beats a 320 at 120 KB, which would cost Facebook's
+ * large card for a margin WhatsApp does not need; else the smallest file. The
+ * crop wins a tie in width. Without them (rows from before 2026-12-10): the crop if there is
+ * one — panorama crops are mostly sky and stay ~275 KB — else the widest plain
+ * rendition up to OG_UNMEASURED_MAX_WIDTH.
  *
  * Data-driven rather than a fixed key list because the worker's size set drifts
  * across versions — the photos table still holds legacy 1024/640/1600/50 keys
- * alongside current ones — so any hardcoded preference list silently rots (and a
- * planned full re-render will shift the set again).
+ * alongside current ones — so any hardcoded preference list silently rots.
+ * The only implementation: the backend's twin went with GET /photos/share.
  */
 export function pickOgImage(
 	photo: { sizes: Record<string, PhotoSize> | null }
 ): PhotoSize | null {
-	return photo.sizes?.['1200_crop'] ?? pickLargestImage(photo, 1280);
+	if (!photo.sizes) return null;
+	const candidates = Object.entries(photo.sizes)
+		.filter(([key, v]) => v && typeof v.width === 'number' && v.url && (key === '1200_crop' || isDisplayVariant(key)))
+		.map(([key, v]) => ({ key, v }))
+		.filter(({ v }) => v.width >= OG_MIN_WIDTH);
+	const measured = candidates.filter(({ v }) => typeof v.bytes === 'number');
+	if (measured.length && measured.length === candidates.length) {
+		const widest = (pool: typeof measured) =>
+			pool.reduce((best, c) =>
+				c.v.width > best.v.width || (c.v.width === best.v.width && c.key === '1200_crop') ? c : best
+			).v;
+		const soft = measured.filter(({ v }) => v.width >= OG_CARD_WIDTH && (v.bytes as number) <= OG_SOFT_BYTES);
+		if (soft.length) return widest(soft);
+		const hard = measured.filter(({ v }) => (v.bytes as number) <= OG_HARD_BYTES);
+		if (hard.length) return widest(hard);
+		return measured.reduce((best, c) => ((c.v.bytes as number) < (best.v.bytes as number) ? c : best)).v;
+	}
+	return photo.sizes['1200_crop'] ?? pickLargestImage(photo, OG_UNMEASURED_MAX_WIDTH);
 }
 
 /** Smallest variant by actual width — a real thumbnail. Null if no sizes.

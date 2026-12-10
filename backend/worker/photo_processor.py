@@ -1426,12 +1426,17 @@ class PhotoProcessor:
 	async def _publish_webp(self, file_path, relative_path, photo_name, photo_id, client_signature, keep_pics_in_worker, version):
 		# Hash final encoded bytes, including EXIF, before publishing anywhere.
 		sha256 = file_sha256(file_path)
+		# ...and record how many there are: consumers that must stay under a
+		# byte budget pick by it — share cards above all (WhatsApp drops a
+		# link-preview image over 600 KB, unreliable past ~300 KB; see
+		# pickOgImage in the frontend). Rows made before this lack the field.
+		size_bytes = os.path.getsize(file_path)
 		name = artifact_stem(photo_name, sha256, version) + '.webp'
 		target = str(pathlib.Path(file_path).with_name(name))
 		os.replace(file_path, target)
 		relative = str(pathlib.Path(relative_path).with_name(name))
 		url = await self._get_size_url(target, relative, photo_id, client_signature, keep_pics_in_worker=keep_pics_in_worker)
-		return {'url': url, 'path': relative, 'sha256': sha256,
+		return {'url': url, 'path': relative, 'sha256': sha256, 'bytes': size_bytes,
 		        **({'artifact_version': version} if version is not None else {})}
 
 

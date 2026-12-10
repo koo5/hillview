@@ -1,5 +1,14 @@
 # SEO: place/area aggregation pages
 
+**PARKED 2026-12-10.** The value of a place page is one strong page per area
+*with real content*; the public corpus is ~120 curated photos and a few dozen
+panoramas, so most areas would get a page of one or two photos — the thin,
+mass-generated pages this doc itself warns against. Its two jobs are covered
+for now: `/bestof` is the index of views, and the "Best photos around" strip
+on every photo page links neighbouring views to each other. Revisit when
+several areas each hold many annotated views. The place DATA below is live and
+used regardless (generated titles, JSON-LD `locationCreated`).
+
 ## Context
 
 Hillview has ~27.5k public photos but only ~70 carry any title/description/
@@ -35,8 +44,9 @@ thin "Prosek" frames.
 
 Reverse-geocoded and **stored** on every photo via `scripts/backfill_places.py`
 (a DB backfill, NOT a pipeline step — most photos never go through the pipeline).
-Done for the Czech corpus against a self-hosted Nominatim; the ~766 non-CZ
-(Spain/Austria) are left placeless until a global geocoder pass.
+Done for the Czech corpus against a self-hosted Nominatim; photos outside its
+extract are geocoded by the `places-global` service (docker-compose.yml), the
+same backfill against a global instance.
 
 Columns on `photos` (migrations 019 + 020), all re-derivable from a stored raw
 `geocode` JSONB with `--rederive` (no re-geocoding):
@@ -64,10 +74,8 @@ buckets and no `/place/praha` hub. As built on the real data:
 - Admin labels are stripped (`_clean_admin`: "SO POÚ Říčany" → "Říčany",
   "SO Praha 6" → "Praha 6"), so names are clean for both levels.
 
-Remaining foundation work: geocode **new photos on ingest** (DB-side, e.g. the
-authorize-upload / processed path); a `--retry-no-place` pass with a **global**
-geocoder for the 766 non-CZ; apply to **prod** (migrations 019+020 + run the
-script against prod).
+The `places` / `places-global` compose services keep it current: new photos
+are picked up on their next hourly pass (no geocoding at upload time).
 
 ## The page
 
@@ -116,5 +124,5 @@ Still open (page-build time):
 - **Threshold for which areas earn a page** — e.g. ≥N photos, or ≥1 curated
   photo. With 57 hubs / 312 leaves, most leaves are small; likely build hub
   pages for all and leaf pages only above a threshold.
-- Czech vs bilingual place names (project currently mono-cs for SEO).
-- The 766 non-CZ photos (global-geocoder pass) before their place pages exist.
+- Place-name language ("Praha" vs "Prague") — part of the parked
+  multilinguality question in `seo-search-presentation.md`.

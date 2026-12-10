@@ -88,6 +88,38 @@ likely causes, cheapest first:
   thumbnail missing. Note a centre crop of a 360° strip at 1:1 shows a narrow
   slice; the centre is not necessarily the interesting part.
 
+## Share-card image size (WhatsApp)
+
+Found 2026-12-10: a photo shared from the map showed no WhatsApp thumbnail
+because its `og:image` was the 1200 rendition — a 1200×1600 portrait WebP at
+the worker's q97 (`WEBP_QUALITY_SIZES`) is 1,004,938 bytes, and WhatsApp drops
+preview images over 600 KB (its documented limit; a 590,796-byte JPEG still
+previewed; ~300 KB is the folk-safe figure). Only panoramas have a
+`1200_crop`, so every ordinary photo was affected.
+
+Done the same day:
+
+- The worker records each rendition's encoded size as `bytes` in `sizes`
+  (`_publish_webp` — every WebP variant passes through it). New photos only.
+- `pickOgImage` in the frontend — the only implementation; the deprecated
+  `GET /photos/share/{uid}` and its backend twin were retired the same day —
+  chooses by it: the widest card-sized (≥ 600 px, Facebook's large card) candidate under
+  300 KB, else the widest under 600 KB, else the smallest file. Rows without
+  byte sizes: `1200_crop` if any (panorama crops are mostly sky, ~275 KB), else
+  the widest plain rendition up to 640 px (344 KB for that portrait).
+
+Later, not planned:
+
+- Byte sizes for the existing rows need no re-render: a HEAD request per URL
+  gives `Content-Length`. A small backfill script whenever it is worth it.
+- A dedicated share variant (e.g. `og`, 1200×630 for every photo, encoded to
+  a byte target) would give every photo a full-size card and control over
+  the crop. Its own variant — not a lower-quality `1200_crop`, which has other
+  users (Panoramax STAC thumbnails, flagged-photos list). Needs the global
+  re-render that keeps being put off, so it waits for that. Social networks
+  crop to their own shape anyway (Facebook 1.91:1), so without it a portrait
+  640 is simply shown as its middle band.
+
 ## A share image with the labels drawn on (larger)
 
 The strongest visual signal of the differentiator: an `og:image` that is a
@@ -113,6 +145,10 @@ view is the best advertising there is.
   published renditions applies as usual.
 
 ## Multilinguality
+
+Parked, and to be taken slowly when it comes back: the user has tried this
+before and wants it walked through one layer at a time — URLs, then what
+crawlers need, then what the browser and cookies do — before any decision.
 
 The site is `lang="en"` with an English UI; the content (titles,
 descriptions, labels, place names) and most of the searchers are Czech. Each
