@@ -20,7 +20,20 @@
 	import { shareLink } from '$lib/shareUtils';
 	import { TAURI } from '$lib/tauri';
 	import { perfReporter } from '$lib/worldPerf';
+	import { sources } from '$lib/data.svelte';
+	import { DEFAULT_TILE_PROVIDER, currentTileProvider, setTileProvider } from '$lib/tileProviders';
 
+	/** a perf test measures the 3D world alone (the operator 12-10): the photo sources off and the map on its default
+	 * tiles while it runs; both as they were after */
+	function onbenchstart() {
+		const ownSources = get(sources), ownTiles = get(currentTileProvider);
+		sources.set(ownSources.map((s) => ({ ...s, enabled: false })));
+		setTileProvider(DEFAULT_TILE_PROVIDER);
+		return () => {
+			sources.set(ownSources);
+			setTileProvider(ownTiles);
+		};
+	}
 	/** how the scene keeps up on this device, a few reports a visit (ea31) */
 	const onperf = perfReporter();
 	const initialView = untrack(() => parseWorldViewParams(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search)));
@@ -82,6 +95,7 @@
 			{authoredModels}
 			{onperf}
 			onmoving={(moving) => worldMoving.set(moving)}
+			{onbenchstart}
 			testid="world-scene"
 		/>
 	{/if}
