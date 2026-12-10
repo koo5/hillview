@@ -127,8 +127,9 @@ export function getDisplayImageUrl(photo: { sizes: Record<string, PhotoSize> | n
 // Non-display variants excluded from real-image selection:
 //   *_crop — aspect-cropped social/grid thumbnails (320_crop, 1200_crop)
 //   *_llm  — detection-masked image rendered for LLM analysis, never shown
+//   og     — the byte-budgeted share card (see pickOgImage)
 function isDisplayVariant(key: string): boolean {
-	return !key.includes('crop') && !key.includes('llm');
+	return !key.includes('crop') && !key.includes('llm') && key !== 'og';
 }
 
 /**
@@ -189,11 +190,19 @@ const OG_UNMEASURED_MAX_WIDTH = 640;
  * across versions — the photos table still holds legacy 1024/640/1600/50 keys
  * alongside current ones — so any hardcoded preference list silently rots.
  * The only implementation: the backend's twin went with GET /photos/share.
+ *
+ * All of the above is for rows without the worker's 'og' variant (photos
+ * processed before it existed): that one is made for this — 1.91:1 for every
+ * photo, encoded under the soft budget — and wins outright.
  */
 export function pickOgImage(
 	photo: { sizes: Record<string, PhotoSize> | null }
 ): PhotoSize | null {
 	if (!photo.sizes) return null;
+	const card = photo.sizes['og'];
+	// (the worker steps quality down to the soft budget; a card still over the
+	// hard one — an image no quality step tamed — falls through to the rest)
+	if (card?.url && typeof card.width === 'number' && !((card.bytes ?? 0) > OG_HARD_BYTES)) return card;
 	const candidates = Object.entries(photo.sizes)
 		.filter(([key, v]) => v && typeof v.width === 'number' && v.url && (key === '1200_crop' || isDisplayVariant(key)))
 		.map(([key, v]) => ({ key, v }))

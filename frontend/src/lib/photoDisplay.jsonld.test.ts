@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildPhotoImageJsonLd, pickOgImage, type PublicPhoto, type PhotoAnnotation } from './photoDisplay';
+import { buildPhotoImageJsonLd, pickLargestImage, pickOgImage, type PublicPhoto, type PhotoAnnotation } from './photoDisplay';
 import { serializeJsonLd } from './jsonld';
 
 const ann = (body: string): PhotoAnnotation =>
@@ -255,6 +255,19 @@ describe('pickOgImage', () => {
 			}
 		} as unknown as PublicPhoto;
 		expect(pickOgImage(wide)?.url).toBe('https://h/opt/1200_crop/x.webp');
+	});
+
+	it('takes the worker\'s og card outright, and never shows it as a display image', () => {
+		const withCard = {
+			...REAL_PHOTO,
+			sizes: {
+				...REAL_PHOTO.sizes,
+				'1200_crop': { width: 1200, height: 630, url: 'https://h/opt/1200_crop/x.webp', bytes: 280_000 },
+				og: { width: 1200, height: 630, url: 'https://h/opt/og/x.webp', bytes: 190_000 }
+			}
+		} as unknown as PublicPhoto;
+		expect(pickOgImage(withCard)?.url).toBe('https://h/opt/og/x.webp');
+		expect(pickLargestImage(withCard)?.url).not.toBe('https://h/opt/og/x.webp');
 	});
 
 	it('never selects the detection-masked _llm variant', () => {

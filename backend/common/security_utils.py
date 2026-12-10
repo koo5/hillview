@@ -308,6 +308,7 @@ def validate_user_id(user_id: str) -> str:
 PHOTO_WEBP_VARIANTS = frozenset({
 	"full", "320", "640", "1200", "2048", "3072", "4096",
 	"320_crop", "1200_crop", "3840_crop", "640_llm",
+	"og",  # the byte-budgeted share card (photo_processor OG_CARD_*)
 })
 _DZI_TILE_FILENAME = re.compile(r"^[A-Za-z0-9_-]+\.webp$")
 

@@ -112,13 +112,21 @@ Later, not planned:
 
 - Byte sizes for the existing rows need no re-render: a HEAD request per URL
   gives `Content-Length`. A small backfill script whenever it is worth it.
-- A dedicated share variant (e.g. `og`, 1200×630 for every photo, encoded to
-  a byte target) would give every photo a full-size card and control over
-  the crop. Its own variant — not a lower-quality `1200_crop`, which has other
-  users (Panoramax STAC thumbnails, flagged-photos list). Needs the global
-  re-render that keeps being put off, so it waits for that. Social networks
-  crop to their own shape anyway (Facebook 1.91:1), so without it a portrait
-  640 is simply shown as its middle band.
+- Existing photos have no `og` card (below) until the global re-render
+  that keeps being put off; until then they go through the selection above.
+
+Added the same day: the worker's own share variant, `og` (`OG_CARD_*` and
+`_save_webp_to_budget` in `photo_processor.py`). Every photo gets a 1.91:1
+center crop — 1200×630, or scaled down to fit a smaller source, never up;
+none under 300 px wide — encoded at the first quality of 90/82/74/66/58/50
+that fits 300 KB, EXIF included. A synthetic dense image comes out at
+390 KB at q90 and 290 KB at q82, so busy photos step once or twice; flat ones
+stay at q90. `pickOgImage` takes it outright unless it is over 600 KB (an
+image no quality step tamed). It is its own variant, not a lower-quality
+`1200_crop`, which has other users (Panoramax STAC thumbnails, the
+flagged-photos list). The API must know the `og` directory
+(`PHOTO_WEBP_VARIANTS` in `common/security_utils.py`) before a worker that
+makes it uploads through it, so deploy the api first.
 
 ## A share image with the labels drawn on (larger)
 
