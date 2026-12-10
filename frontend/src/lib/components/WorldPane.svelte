@@ -20,19 +20,32 @@
 	import { shareLink } from '$lib/shareUtils';
 	import { TAURI } from '$lib/tauri';
 	import { perfReporter } from '$lib/worldPerf';
-	import { sources } from '$lib/data.svelte';
+	import type { BenchHost } from '$world/sceneBench';
+	import { sources, splitPercent } from '$lib/data.svelte';
 	import { DEFAULT_TILE_PROVIDER, currentTileProvider, setTileProvider } from '$lib/tileProviders';
 
 	/** a perf test measures the 3D world alone (the operator 12-10): the photo sources off and the map on its default
 	 * tiles while it runs; both as they were after */
 	function onbenchstart() {
-		const ownSources = get(sources), ownTiles = get(currentTileProvider);
+		const ownSources = get(sources), ownTiles = get(currentTileProvider), ownSplit = get(splitPercent);
 		sources.set(ownSources.map((s) => ({ ...s, enabled: false })));
 		setTileProvider(DEFAULT_TILE_PROVIDER);
 		return () => {
 			sources.set(ownSources);
 			setTileProvider(ownTiles);
+			setSplit(ownSplit);
 		};
+	}
+	/** each of the perf test's sets: the panes split half and half, or the map hidden (mapHidden: the map out of the
+	 * loop), so runs on one window measure the same scene size */
+	const BENCH_SPLIT = 50;
+	function onbenchset(host: BenchHost) {
+		setSplit(host.mapHidden ? 100 : BENCH_SPLIT);
+	}
+	function setSplit(p: number) {
+		splitPercent.set(p);
+		// as the split's own drag does: the map and the scene take their new size
+		setTimeout(() => window.dispatchEvent(new Event('resize')), 10);
 	}
 	/** how the scene keeps up on this device, a few reports a visit (ea31) */
 	const onperf = perfReporter();
@@ -96,6 +109,7 @@
 			{onperf}
 			onmoving={(moving) => worldMoving.set(moving)}
 			{onbenchstart}
+			{onbenchset}
 			testid="world-scene"
 		/>
 	{/if}
