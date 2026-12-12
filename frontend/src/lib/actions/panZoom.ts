@@ -400,6 +400,21 @@ export function panZoom(node: HTMLElement, options: PanZoomOptions) {
 			return;
 		}
 
+		// Embedded preview: a plain mouse-wheel zoom behaves like a pinch —
+		// zoom inline, then on the wheel going quiet promote into the full
+		// ZoomView (onPinchEnd), carrying the zoomed region. One notch in
+		// (1.2) clears Photo's PINCH_PROMOTE_SCALE, so it opens like a click.
+		if (isEmbedded && options.onPinchEnd) {
+			event.preventDefault();
+			event.stopPropagation();
+			if (pinchGestureInProgress || safariPinchInitialScale !== undefined) return;
+			if (event.deltaY === 0) return;
+			clearTimeout(wheelPinchEndTimer);
+			wheelPinchEndTimer = setTimeout(finishDesktopPinch, WHEEL_PINCH_END_DELAY_MS);
+			updateDesktopPinch(scale * (event.deltaY > 0 ? 1 / 1.2 : 1.2), event.clientX, event.clientY);
+			return;
+		}
+
 		event.preventDefault();
 		if (wheelPinchEndTimer !== undefined || safariPinchInitialScale !== undefined) return;
 		const scaleChange = event.deltaY > 0 ? 0.9 : 1.1;
