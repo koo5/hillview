@@ -25,7 +25,7 @@ export interface GrayingContext {
 	hunterMode: boolean;
 	overrideFilters: boolean;
 	// The photo context (see isInPhotoContext in mapState): never grayed for being non-featured.
-	selectedUid: string | null;
+	visitedUid: string | null;
 	pinned: Set<string>;
 }
 
@@ -539,7 +539,7 @@ export class OptimizedMarkerSystem {
 	 */
 	private shouldGray(photo: PhotoData, ctx: GrayingContext): boolean {
 		if (!ctx.overrideFilters && photo.filtered) return true;
-		if (!ctx.hunterMode && ctx.anyFeatured && !photo.featured && !isInPhotoContext(photo.uid, ctx.selectedUid, ctx.pinned)) {
+		if (!ctx.hunterMode && ctx.anyFeatured && !photo.featured && !isInPhotoContext(photo.uid, ctx.visitedUid, ctx.pinned)) {
 			const dist = getDistance(ctx.center, photo.coord);
 			if (dist <= ctx.range) return true;
 		}

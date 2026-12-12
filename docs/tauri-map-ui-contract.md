@@ -280,8 +280,9 @@ A persisted preference meaning "browse every photo freely even while a
 featured photo is in range". ONLY its toolbar button changes it — a marker
 click, a `?photo=` URL and the timeline walk never do. With it off and a
 featured photo in range, the navigable (and un-greyed) set is the featured
-photos plus the *photo context*: the selected photo (`bearingState.photoUid`)
-and the open walk's pinned window (`isInPhotoContext`, `navigablePhotos` in
+photos plus the *photo context*: the visited photo (`visitedPhotoUid`: the
+selected `bearingState.photoUid`, until the user drags the map — "a pan ends
+the visit"; selecting again restarts it) and the open walk's pinned window (`isInPhotoContext`, `navigablePhotos` in
 mapState.ts). So a curious click on an ordinary marker shows that one photo,
 and the next step left/right lands back on a featured neighbour. frontend2
 still has the older coupled behaviour.

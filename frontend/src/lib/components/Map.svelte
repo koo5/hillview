@@ -47,7 +47,9 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		toggleHunterMode,
 		toolbarsOpen,
 		toggleToolbars,
-		selectedPhotoUid,
+		visitedPhotoUid,
+		endPhotoVisit,
+		restartPhotoVisit,
 
 		mapReady,
 		setUrlRequestedPhoto,
@@ -575,7 +577,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 			anyFeatured: get(anyFeatured),
 			hunterMode: get(hunterMode),
 			overrideFilters: get(overrideFilters),
-			selectedUid: get(selectedPhotoUid),
+			visitedUid: get(visitedPhotoUid),
 			pinned: get(timelinePinned),
 		};
 
@@ -808,6 +810,10 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 
 			if (p.center.lat != _center.lat || p.center.lng != _center.lng) {
 				//console.log('🢄p.center:', JSON.stringify(p.center), '_center:', JSON.stringify(_center));
+
+				// A pan ends the visit of the selected photo (see endPhotoVisit in mapState).
+				// Drags only: a zoom keeps the user where they are.
+				if (event.type == 'dragend') endPhotoVisit();
 
 				// Only react to genuine user pans, not programmatic zoom-button moves.
 				if (!isZoomButtonEvent) {
@@ -1079,9 +1085,10 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		const isInRange = inRange.some(p => p.uid === photo.uid);
 
 		// A click never changes hunter mode. A non-featured photo clicked in tourist
-		// mode stays navigable because it becomes the selected photo (bearingState.photoUid
-		// → isInPhotoContext in mapState); the next step left/right lands back on a
-		// featured neighbour.
+		// mode stays navigable because it becomes the visited photo (bearingState.photoUid
+		// → visitedPhotoUid → isInPhotoContext in mapState); the next step left/right lands
+		// back on a featured neighbour, and a user pan ends the visit (mapStateUserEvent).
+		restartPhotoVisit();
 		if (photo.filtered && !get(overrideFilters)) {
 			overrideFilters.set(true);
 		}
@@ -1864,7 +1871,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 				anyFeatured: $anyFeatured,
 				hunterMode: $hunterMode,
 				overrideFilters: $overrideFilters,
-				selectedUid: $selectedPhotoUid,
+				visitedUid: $visitedPhotoUid,
 				pinned: $timelinePinned,
 			});
 		}

@@ -124,15 +124,38 @@ export function toggleToolbars() {
 // every bearing write.
 export const selectedPhotoUid = derived(bearingState, $b => $b.photoUid ?? null);
 
+// "A pan ends the visit": once the user drags the map away, the selected photo stops
+// being exempt (below) — so an accidental click on an ordinary marker on the way to a
+// featured photo costs nothing. bearingState.photoUid itself is left alone (the walk's
+// cursor-follow, heading-less photos and uid tie-breaking rely on it); this only
+// remembers which selection the pan ended. Selecting again (click, ?photo= URL,
+// timeline step) restarts the visit. Session-only.
+const visitEndedUid = writable<string | null>(null);
+
+export function endPhotoVisit() {
+	visitEndedUid.set(get(bearingState).photoUid ?? null);
+}
+
+export function restartPhotoVisit() {
+	visitEndedUid.set(null);
+}
+
+// The selected photo, while its visit lasts. This — not selectedPhotoUid — is what
+// makes a non-featured photo navigable and un-grayed in tourist mode.
+export const visitedPhotoUid = derived(
+	[selectedPhotoUid, visitEndedUid],
+	([selected, ended]) => selected === ended ? null : selected
+);
+
 /**
- * The photos the user is explicitly looking at: the selected one plus the open
+ * The photos the user is explicitly looking at: the visited one (visitedPhotoUid) plus the open
  * timeline walk's pinned window. In tourist mode these stay navigable and
  * un-grayed next to the featured photos, so a curious click on an ordinary
  * marker shows that photo without opening up the whole sea of ordinary ones —
  * the next step left/right lands back on a featured neighbour.
  */
-export function isInPhotoContext(uid: string, selectedUid: string | null, pinned: Set<PhotoId>): boolean {
-	return uid === selectedUid || pinned.has(uid);
+export function isInPhotoContext(uid: string, visitedUid: string | null, pinned: Set<PhotoId>): boolean {
+	return uid === visitedUid || pinned.has(uid);
 }
 
 
@@ -146,6 +169,7 @@ let urlRequestedPhotoBearing: number | undefined;
 export function setUrlRequestedPhoto(uid: string, bearing?: number) {
 	urlRequestedPhotoUid = uid;
 	urlRequestedPhotoBearing = bearing;
+	restartPhotoVisit();
 	updateBearing(bearing ?? get(bearingState).bearing, 'url', uid);
 	resolveUrlRequestedPhoto(get(photosInRange));
 }
@@ -174,11 +198,11 @@ photosInRange.subscribe(resolveUrlRequestedPhoto);
 // Photos eligible for navigation: exclude filtered, and when featured exist exclude
 // non-featured ones — except the photo context (the selected photo, the open walk).
 export const navigablePhotos = derived(
-	[photosInRange, anyFeatured, hunterMode, overrideFilters, selectedPhotoUid, timelinePinned],
-	([photos, hasFeatured, hunter, override, selectedUid, pinned]) => {
+	[photosInRange, anyFeatured, hunterMode, overrideFilters, visitedPhotoUid, timelinePinned],
+	([photos, hasFeatured, hunter, override, visitedUid, pinned]) => {
 		const navigable = override ? photos : photos.filter(p => !p.filtered);
 		return (!hunter && hasFeatured)
-			? navigable.filter(p => p.featured || isInPhotoContext(p.uid, selectedUid, pinned))
+			? navigable.filter(p => p.featured || isInPhotoContext(p.uid, visitedUid, pinned))
 			: navigable;
 	}
 );

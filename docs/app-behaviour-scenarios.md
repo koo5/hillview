@@ -159,6 +159,8 @@ rules the Android suite does not exercise.
   (non-featured) would be dropped WITHOUT picks support"*.
 - Clicking a greyed (non-featured) marker selects and un-greys *that photo*
   and never changes hunter mode; the other non-featured markers stay grey.
+  Dragging the map afterwards ends that visit: the photo greys again and a
+  featured photo takes the front.
 - Arriving at a URL whose photo is non-featured likewise selects it with
   hunter mode left **off**.
 - Opening, stepping and closing a timeline walk never changes hunter mode,
