@@ -54,6 +54,8 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		mapReady,
 		setUrlRequestedPhoto,
 		setElectedLocationSource,
+		markerClickTick,
+		photoInFront,
 	} from "$lib/mapState";
 	import { overrideFilters } from '$lib/components/filters-modal/filtersStore';
 	import {featuredPhotoData, maybeFetchFeaturedPhoto} from "$lib/featuredPhoto";
@@ -79,7 +81,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 	import {stringifyCircularJSON} from "$lib/utils/json";
 	import {TAURI} from "$lib/tauri";
 	import {parsePhotoUid, parsePhotoUidParts} from "$lib/urlUtilsServer";
-	import {pendingZoomView, pendingZoomViewError} from '$lib/zoomView.svelte';
+	import {pendingZoomView, pendingZoomViewError, zoomViewRequestUid} from '$lib/zoomView.svelte';
 	import {http} from '$lib/http';
 	import {openExternalUrl} from "$lib/urlUtils";
 	import {lines, linesVisible, mapHidden} from "$lib/data.svelte.js";
@@ -1096,6 +1098,22 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 	 * Handle marker click - navigate to clicked photo
 	 * If photo is not in range, move the map to the photo's location first
 	 */
+	// A short ring at the clicked photo's position. Its own layer, so it survives the marker pool
+	// re-rendering markers while the map moves.
+	function pulseMarkerClick(photo: PhotoData) {
+		const pulse = L.marker([photo.coord.lat, photo.coord.lng], {
+			icon: L.divIcon({
+				className: 'marker-click-pulse',
+				html: '<div class="marker-click-pulse-ring" data-testid="marker-click-pulse"></div>',
+				iconSize: [0, 0],
+			}),
+			interactive: false,
+			keyboard: false,
+			zIndexOffset: 2000000,
+		}).addTo(map);
+		setTimeout(() => pulse.remove(), 700);
+	}
+
 	function handleMarkerClick(photo: PhotoData, source: string = 'marker_click') {
 		console.log('🢄Marker clicked:', photo.uid, 'at', photo.coord);
 
@@ -1120,16 +1138,30 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 			picks.set(new Set([photo.uid, ...get(timelinePinned)]));
 		}
 
-		// In the 3D world a pick stands the observer on the photo (WorldPane: at 2 m), so even one inside the range
-		// circle moves the location there; on the map alone such a pick only turns to it (the operator, 11-10)
-		const standOnIt = get(app).activity === '3d';
-		if (isInRange && !standOnIt) {
-			// Photo is in range, just update bearing to select it
-			console.log('🢄Photo in range, selecting directly');
+		// A click always goes to the photo: the map centres on it and the range circle follows, as any map app's
+		// marker click does (the operator, 12-12 — users read an in-range click that only turned the bearing as
+		// "nothing happened"; before that, 11-10, only the 3D world moved for an in-range pick). The photo's position
+		// becomes the location, which is also where the 3D world stands the observer (WorldPane: at 2 m).
+		//const standOnIt = get(app).activity === '3d';
+		const userClick = source === 'marker_click';
+		const centrePx = map.latLngToContainerPoint(map.getCenter())
+			.distanceTo(map.latLngToContainerPoint(new LatLng(photo.coord.lat, photo.coord.lng)));
+		const alreadyThere = centrePx < 2;
+		if (userClick) {
+			pulseMarkerClick(photo);
+			markerClickTick.update(n => n + 1);
+			// The photo is already in front and already under the centre: nothing else would change, so open it large.
+			if (alreadyThere && get(photoInFront)?.uid === photo.uid && get(app).activity !== '3d') {
+				zoomViewRequestUid.set(photo.uid);
+				return;
+			}
+		}
+		if (alreadyThere) {
+			// Nothing to move; the location is already this photo's position, so just name it and select it
+			updateSpatialState({photoUid: photo.uid});
 			updateBearingWithPhoto(photo, source);
 		} else {
-			// Photo is not in range (or the 3D world stands on it), move map to photo location first
-			console.log(`🢄Photo ${isInRange ? 'in range, the 3D world open' : 'not in range'}, moving map to photo location`);
+			console.log(`🢄Photo ${isInRange ? 'in range' : 'not in range'}, moving map to photo location`);
 
 			// If a programmatic move is already in flight (e.g. fast timeline
 			// stepping), jump instantly instead of animating — otherwise Leaflet
@@ -1480,9 +1512,9 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		const newCenter = new LatLng(featured.latitude, featured.longitude);
 		console.log('🢄Featured: navigating to featured photo', featured.id, 'at', featured.latitude, featured.longitude);
 		if (map) {
-			map.flyTo(newCenter, 6, { animate: true });
+			map.flyTo(newCenter, 10, { animate: true });
 		}
-		updateSpatialState({ center: newCenter, zoom: 6 }, 'map', true);
+		updateSpatialState({ center: newCenter, zoom: 10 }, 'map', true);
 
 		if (get(bearingState).ts === undefined && featured.bearing != null) {
 			updateBearing(featured.bearing, 'featured');

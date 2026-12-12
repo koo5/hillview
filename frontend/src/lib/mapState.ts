@@ -122,6 +122,9 @@ export function toggleToolbars() {
 // The photo the user deliberately selected (marker click, ?photo= URL, timeline
 // step). A derived primitive, so it notifies only when the uid changes — not on
 // every bearing write.
+/** Bumped on every user click on a photo marker, so the gallery can flash the front photo as feedback. */
+export const markerClickTick = writable(0);
+
 export const selectedPhotoUid = derived(bearingState, $b => $b.photoUid ?? null);
 
 // "A pan ends the visit": once the user drags the map away, the selected photo stops

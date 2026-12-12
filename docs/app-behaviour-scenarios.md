@@ -159,6 +159,10 @@ rules the Android suite does not exercise.
   (non-featured) would be dropped WITHOUT picks support"*.
 - Clicking a greyed (non-featured) marker selects and un-greys *that photo*
   and never changes hunter mode; the other non-featured markers stay grey.
+- Clicking any marker centres the map on that photo, whether or not it was in
+  range, and shows a ring at the marker and a flash on the gallery's front
+  photo. Clicking the marker of the front photo when it is already under the
+  centre opens the zoom view. (No spec asserts this yet.)
   Dragging the map afterwards ends that visit: the photo greys again and a
   featured photo takes the front.
 - Arriving at a URL whose photo is non-featured likewise selects it with

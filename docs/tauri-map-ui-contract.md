@@ -287,6 +287,22 @@ mapState.ts). So a curious click on an ordinary marker shows that one photo,
 and the next step left/right lands back on a featured neighbour. frontend2
 still has the older coupled behaviour.
 
+### A marker click
+
+A click on a photo marker always goes to the photo (`handleMarkerClick` in
+Map.svelte): the map centres on it, the range circle follows, the location
+names the photo (`spatialState.photoUid`) and the bearing selects it. In
+range or out of range makes no difference — users read a click that only
+turned the bearing as "nothing happened". Like any pan, this ends GPS
+following. Timeline steps take the same path.
+
+Every user click gives feedback of its own: a ring at the marker
+(`pulseMarkerClick`, `marker-click-pulse`) and a flash on the gallery's front
+photo (`markerClickTick`, `gallery-marker-click-flash`). A click on the marker
+of the photo that is already in front and already under the centre would
+change nothing, so it opens that photo in the zoom view
+(`zoomViewRequestUid`, consumed by the front Photo); not in the 3D world.
+
 ## What a photo marker is
 
 Not a dot. Three stacked pieces per photo (`optimizedMarkers.ts`):
