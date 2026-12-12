@@ -2,7 +2,7 @@ import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
 import { createMockMapillaryData, setupMockMapillaryData } from './helpers/mapillaryMocks';
 import { createMockPanoramaxItems, mockPanoramaxSearch } from './helpers/panoramaxMocks';
-import { configureSources, ensureHunterMode } from './helpers/sourceHelpers';
+import { configureSources, ensureToolbarsOpen } from './helpers/sourceHelpers';
 import { setMapLocation } from './helpers/mapSetup';
 import { setDelay, clearDelays } from './helpers/debugFaults';
 
@@ -77,7 +77,7 @@ test.describe('Sources load independently', () => {
       await page.evaluate(() => localStorage.clear());
       await page.goto('/');
       await page.waitForSelector('.source-buttons-group', { timeout: T(10000) });
-      await ensureHunterMode(page, true);
+      await ensureToolbarsOpen(page, true);
 
       await expect(page.locator('[data-testid="source-toggle-panoramax"]')).toHaveClass(/active/);
       await expect(page.locator('[data-testid="source-toggle-hillview"]')).toHaveClass(/active/);

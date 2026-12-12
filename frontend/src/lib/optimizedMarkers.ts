@@ -1,7 +1,7 @@
 import L from 'leaflet';
 import {arrowAtlas} from './markerAtlas';
 import type {PhotoData} from './types/photoTypes';
-import {photoInFront} from './mapState';
+import {photoInFront, isInPhotoContext} from './mapState';
 import {get, writable} from 'svelte/store';
 import {app} from "$lib/data.svelte";
 import {getBearingColor} from './utils/bearingUtils';
@@ -24,6 +24,9 @@ export interface GrayingContext {
 	anyFeatured: boolean;
 	hunterMode: boolean;
 	overrideFilters: boolean;
+	// The photo context (see isInPhotoContext in mapState): never grayed for being non-featured.
+	selectedUid: string | null;
+	pinned: Set<string>;
 }
 
 const bearingDiffColorsUpdateIntervalInCaptureMode = 3000; // ms
@@ -531,11 +534,12 @@ export class OptimizedMarkerSystem {
 	/**
 	 * Determine whether a photo should be grayed given the current context.
 	 * Filtered photos are grayed unless overrideFilters is on.
-	 * Non-featured photos within range distance are grayed when featured photos exist, unless hunterMode is on.
+	 * Non-featured photos within range distance are grayed when featured photos exist, unless hunterMode is on
+	 * or the photo is in the photo context (the selected photo, the open timeline walk).
 	 */
 	private shouldGray(photo: PhotoData, ctx: GrayingContext): boolean {
 		if (!ctx.overrideFilters && photo.filtered) return true;
-		if (!ctx.hunterMode && ctx.anyFeatured && !photo.featured) {
+		if (!ctx.hunterMode && ctx.anyFeatured && !photo.featured && !isInPhotoContext(photo.uid, ctx.selectedUid, ctx.pinned)) {
 			const dist = getDistance(ctx.center, photo.coord);
 			if (dist <= ctx.range) return true;
 		}

@@ -1,6 +1,6 @@
 import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
-import { configureSources, ensureHunterMode } from './helpers/sourceHelpers';
+import { configureSources, ensureToolbarsOpen } from './helpers/sourceHelpers';
 import { createMockMapillaryData, setupMockMapillaryData, setMockMapillaryData } from './helpers/mapillaryMocks';
 import { setMapLocation } from './helpers/mapSetup';
 
@@ -13,8 +13,8 @@ test.describe('Source Buttons Toggle', () => {
     // Wait for map to be ready
     await page.waitForSelector('.leaflet-container', { timeout: T(10000) });
 
-    // Open the hunter-mode panel which contains the source buttons
-    await ensureHunterMode(page, true);
+    // Open the toolbars panel which contains the source buttons
+    await ensureToolbarsOpen(page, true);
 
     // Wait for source buttons to appear
     await page.waitForSelector('.source-buttons-group', { timeout: T(5000) });
@@ -42,7 +42,7 @@ test.describe('Source Buttons Toggle', () => {
     // Wait for initial setup
     await page.waitForTimeout(2000);
 
-    // Find source buttons group inside the hunter panel
+    // Find source buttons group inside the toolbars panel
     const sourceButtonsContainer = page.locator('.source-buttons-group');
     await expect(sourceButtonsContainer).toBeVisible();
 

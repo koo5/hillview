@@ -3,7 +3,7 @@ import { test, type Page } from '@playwright/test';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ensureHunterMode } from '../helpers/sourceHelpers';
+import { ensureToolbarsOpen } from '../helpers/sourceHelpers';
 import { SCREENSHOT_FIXTURE_INFO_PATH } from '../helpers/globalSetupScreenshots';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -238,7 +238,7 @@ test.describe('interactive', () => {
     const project = testInfo.project.name;
     await page.goto('/');
     await waitForMapView(page);
-    await ensureHunterMode(page, true);
+    await ensureToolbarsOpen(page, true);
     await page.locator('[data-testid="filters-button"]').click();
     await page.waitForTimeout(500);
     await shot(page, project, '05-filters-modal');

@@ -147,7 +147,7 @@ test.describe('Photo info window (i key)', () => {
     await uploadPhoto(page, testPhotos[0]);
 
     await page.goto(AT_PHOTO);
-    // also opens hunter mode, where the map's Info button lives
+    // also opens the toolbars, where the map's Info button lives
     await ensureSourceEnabled(page, 'hillview', true);
 
     const mapBtn = page.getByTestId('photo-info-toggle');

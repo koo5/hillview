@@ -2,7 +2,7 @@
 	import {onMount, onDestroy, tick} from 'svelte';
 	import {Polygon, LeafletMap, TileLayer, Marker, Circle, ScaleControl} from 'svelte-leafletjs';
 	import {LatLng} from 'leaflet';
-	import {RotateCcw, RotateCw, ArrowLeftCircle, ArrowRightCircle, LocateFixed, Pause, ArrowUp, ArrowDown, Layers, Eye, Map as MapIcon, Info, Filter, Clock, Leaf} from 'lucide-svelte';
+	import {RotateCcw, RotateCw, ArrowLeftCircle, ArrowRightCircle, LocateFixed, Pause, ArrowUp, ArrowDown, Layers, Eye, Map as MapIcon, Info, Filter, Clock, Leaf, SlidersHorizontal} from 'lucide-svelte';
 	import FiltersModal from './filters-modal/FiltersModal.svelte';
 	import { activeFilterCount, openFiltersModal, clearFilters, filters, filtersFromUrl, FILTER_URL_PREFIX } from './filters-modal/filtersStore';
 	import { replaceState } from '$app/navigation';
@@ -45,7 +45,9 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		anyFiltered,
 		hunterMode,
 		toggleHunterMode,
-		setHunterMode,
+		toolbarsOpen,
+		toggleToolbars,
+		selectedPhotoUid,
 
 		mapReady,
 		setUrlRequestedPhoto,
@@ -573,6 +575,8 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 			anyFeatured: get(anyFeatured),
 			hunterMode: get(hunterMode),
 			overrideFilters: get(overrideFilters),
+			selectedUid: get(selectedPhotoUid),
+			pinned: get(timelinePinned),
 		};
 
 		// Use the optimized marker system
@@ -1074,18 +1078,10 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		const inRange = get(photosInRange);
 		const isInRange = inRange.some(p => p.uid === photo.uid);
 
-		// Clicking a featured photo returns to tourist mode;
-		// clicking a non-featured photo enables hunter mode so it stays navigable.
-		// During a timeline walk the timeline owns hunter mode (it forces it on at
-		// open) — don't flip it per-photo, or stepping onto a featured photo would
-		// drop us back to tourist mode and break the next non-featured step.
-		if (!get(timelineActive)) {
-			if (photo.featured) {
-				if (get(hunterMode)) setHunterMode(false);
-			} else {
-				if (!get(hunterMode)) setHunterMode(true);
-			}
-		}
+		// A click never changes hunter mode. A non-featured photo clicked in tourist
+		// mode stays navigable because it becomes the selected photo (bearingState.photoUid
+		// → isInPhotoContext in mapState); the next step left/right lands back on a
+		// featured neighbour.
 		if (photo.filtered && !get(overrideFilters)) {
 			overrideFilters.set(true);
 		}
@@ -1855,7 +1851,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		}
 	}
 
-	// Update grayed state when anyFeatured, anyFiltered, hunterMode, overrideFilters, spatialState, or markers change
+	// Update grayed state when anyFeatured, anyFiltered, hunterMode, overrideFilters, the photo context, spatialState, or markers change
 	$: {
 		void $anyFiltered; // track for reactivity
 		void $overrideFilters; // track for reactivity
@@ -1868,6 +1864,8 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 				anyFeatured: $anyFeatured,
 				hunterMode: $hunterMode,
 				overrideFilters: $overrideFilters,
+				selectedUid: $selectedPhotoUid,
+				pinned: $timelinePinned,
 			});
 		}
 	}
@@ -2215,9 +2213,10 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 
 <FiltersModal />
 
-<!-- Hunter controls grid: toggle at bottom-right corner, panels extend up and left -->
+<!-- Toolbars grid: toggle at bottom-right corner, panels extend up and left.
+     (Class names still say "hunter": the panels used to unfold with hunter mode.) -->
 <div class="hunter-controls">
-	<div class="hunter-panel-right" class:visible={$hunterMode}>
+	<div class="hunter-panel-right" class:visible={$toolbarsOpen}>
 		<div class="source-buttons-group">
 			{#each $sources as source}
 				<button
@@ -2238,7 +2237,33 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 			{/each}
 		</div>
 	</div>
-	<div class="hunter-panel-bottom" class:visible={$hunterMode}>
+	<div class="hunter-panel-bottom" class:visible={$toolbarsOpen}>
+		<button
+			class="filters-button"
+			class:active={$hunterMode}
+			class:no-effect={!$anyFeatured}
+			on:click={toggleHunterMode}
+			title={($hunterMode
+				? "Browsing all photos — click to browse only featured photos where there are some"
+				: "Browsing featured photos where there are some — click to browse all photos")
+				+ ($anyFeatured ? "" : " (no featured photo in range right now)")}
+			aria-label="Browse all photos"
+			aria-pressed={$hunterMode}
+			data-testid="hunter-mode-toggle"
+		>
+			<!-- One photo marker, split: the left half featured gold, the right half an
+			     ordinary photo — gray while those are grayed out, green once hunter mode un-grays them. -->
+			<span class="filters-button-icon">
+				<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+					<path d="M12 3 A9 9 0 0 0 12 21 Z" fill="gold" />
+					<path d="M12 3 A9 9 0 0 1 12 21 Z" fill={$hunterMode ? '#3c3' : '#bbb'} data-testid="hunter-mode-icon-ordinary" />
+					<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.5" />
+					<line x1="12" y1="3" x2="12" y2="21" stroke="currentColor" stroke-width="1" />
+				</svg>
+			</span>
+			<span class="filters-button-text">{$hunterMode ? 'All' : 'Top'}</span>
+		</button>
+		<div class="hunter-panel-separator"></div>
 <!--		<button-->
 <!--			class="filters-button"-->
 <!--			class:active={$showAll}-->
@@ -2293,25 +2318,28 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 	</div>
 	<button
 		class="hunter-mode-toggle"
-		class:active={$hunterMode}
-		on:click={toggleHunterMode}
-		title={$hunterMode ? "Hide advanced controls" : "Show advanced controls"}
-		data-testid="hunter-mode-toggle"
+		class:active={$toolbarsOpen}
+		on:click={toggleToolbars}
+		title={$toolbarsOpen ? "Hide advanced controls" : "Show advanced controls"}
+		aria-label="Toggle advanced controls"
+		aria-expanded={$toolbarsOpen}
+		data-testid="toolbars-toggle"
 	>
 		<div class="hunter-toggle-content">
 			<svg class="hunter-toggle-caret caret-up" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-				{#if $hunterMode}<polyline points="6 9 12 15 18 9" />{:else}<polyline points="18 15 12 9 6 15" />{/if}
+				{#if $toolbarsOpen}<polyline points="6 9 12 15 18 9" />{:else}<polyline points="18 15 12 9 6 15" />{/if}
 			</svg>
 			<!-- lucide bow-arrow icon (added in 0.499.0, inlined since we have 0.476.0) -->
-			<svg class="hunter-toggle-bow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<!--			<svg class="hunter-toggle-bow" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 				<path d="M17 3h4v4" />
 				<path d="M18.575 11.082a13 13 0 0 1 1.048 9.027 1.17 1.17 0 0 1-1.914.597L14 17" />
 				<path d="M7 10 3.29 6.29a1.17 1.17 0 0 1 .6-1.91 13 13 0 0 1 9.03 1.05" />
 				<path d="M7 14a1.7 1.7 0 0 0-1.207.5l-2.646 2.646A.5.5 0 0 0 3.5 18H5a1 1 0 0 1 1 1v1.5a.5.5 0 0 0 .854.354L9.5 18.207A1.7 1.7 0 0 0 10 17v-2a1 1 0 0 0-1-1z" />
 				<path d="M9.707 14.293 21 3" />
-			</svg>
+			</svg>-->
+			<span class="hunter-toggle-bow"><SlidersHorizontal size={18} /></span>
 			<svg class="hunter-toggle-caret caret-left" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-				{#if $hunterMode}<polyline points="9 6 15 12 9 18" />{:else}<polyline points="15 18 9 12 15 6" />{/if}
+				{#if $toolbarsOpen}<polyline points="9 6 15 12 9 18" />{:else}<polyline points="15 18 9 12 15 6" />{/if}
 			</svg>
 		</div>
 	</button>
@@ -2805,6 +2833,11 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		background-color: #3b82f6;
 		border-color: #3b82f6;
 		color: white;
+	}
+
+	/* Hunter mode has nothing to un-gray while no featured photo is in range */
+	.filters-button.no-effect {
+		opacity: 0.5;
 	}
 
 /*	.filters-button.grayed {

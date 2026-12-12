@@ -19,8 +19,8 @@ Two separate absolutely-positioned clusters over the Leaflet map
   .            right-panel      <- source toggles (vertical)
   bottom-panel toggle           <- filters/provider/timeline, then the toggle
   ```
-  The panels are only `visible` while `$hunterMode` is on; the toggle button
-  itself is always there, in the corner.
+  The panels are only `visible` while `$toolbarsOpen` is on; the toggle button
+  (`toolbars-toggle`) itself is always there, in the corner.
 - Zoom in/out are Leaflet's own control, re-created so the order is right
   (`Map.svelte:406,412`, testids `zoom-in-btn` / `zoom-out-btn`).
 - A `.bottom-gesture-guard` strip covers the bottom safe-area inset with
@@ -88,7 +88,7 @@ The richest control on the screen.
 - **Map drag while tracking** calls `enterBackgroundTracking()`
   (`Map.svelte:1944`) — panning away doesn't stop tracking, it demotes it.
 
-## Hunter panel controls (bottom-right, only when `$hunterMode`)
+## Toolbar panel controls (bottom-right, only when `$toolbarsOpen`)
 
 - **Source toggles**, one per `$sources` entry: label = source name, `active`
   class when enabled, an inline spinner while
@@ -126,8 +126,12 @@ The richest control on the screen.
   `getAvailableProviders()` (dev-only entries filtered out unless dev mode),
   current one marked selected (`TileProviderSelector.svelte`).
 - **Timeline toggle**: `$timelineActive`, keyboard shortcut `t`.
-- **Hunter mode toggle** itself: bow icon plus two carets that flip direction
-  with the state.
+- **Hunter mode toggle** (`hunter-mode-toggle`), first in the bottom panel:
+  one photo marker split in two — the left half featured gold, the right half
+  grey while hunter mode is off and green when on — labelled Top / All. Dimmed
+  while no featured photo is in range (it has nothing to un-grey).
+- **Toolbars toggle** itself (`toolbars-toggle`): sliders icon plus two carets
+  that flip direction with the state. Independent of hunter mode.
 
 ## Map events
 
@@ -272,12 +276,15 @@ external-photo 'latest non-bg entry wins' pairing"*.
 
 ### Hunter mode
 
-`hunterMode = override ?? preference`. The preference is persisted; the
-override is a session-only one-shot set when arriving via a `?photo=` URL
-(on for a non-featured photo, off for a featured one). Clicking a marker
-flips it the same way — except during a timeline walk, where *"the timeline
-owns hunter mode … or stepping onto a featured photo would drop us back to
-tourist mode and break the next non-featured step"*.
+A persisted preference meaning "browse every photo freely even while a
+featured photo is in range". ONLY its toolbar button changes it — a marker
+click, a `?photo=` URL and the timeline walk never do. With it off and a
+featured photo in range, the navigable (and un-greyed) set is the featured
+photos plus the *photo context*: the selected photo (`bearingState.photoUid`)
+and the open walk's pinned window (`isInPhotoContext`, `navigablePhotos` in
+mapState.ts). So a curious click on an ordinary marker shows that one photo,
+and the next step left/right lands back on a featured neighbour. frontend2
+still has the older coupled behaviour.
 
 ## What a photo marker is
 
@@ -336,8 +343,7 @@ Three separate paths, deliberately not one:
 
 ### Tapping a marker
 
-Event delegation on the container, 10 px tap threshold. Then: flip hunter
-mode by the photo's featured-ness (unless a timeline walk owns it), turn on
+Event delegation on the container, 10 px tap threshold. Then: turn on
 `overrideFilters` if a filtered photo was tapped, and — if the photo is
 already in range — only turn the view to it; otherwise fly the map there
 (duration capped at 250 ms, instant if a programmatic move is already in

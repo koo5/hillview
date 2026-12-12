@@ -157,10 +157,12 @@ rules the Android suite does not exercise.
   photos where the other three are featured, the selected non-featured photo
   must still be visible after an area refresh, because *"the picked photo
   (non-featured) would be dropped WITHOUT picks support"*.
-- Clicking a greyed (filtered-out) marker auto-enables hunter mode and
-  un-greys it.
-- Arriving at a URL whose photo is featured leaves hunter mode **off**; a
-  non-featured one turns it **on**.
+- Clicking a greyed (non-featured) marker selects and un-greys *that photo*
+  and never changes hunter mode; the other non-featured markers stay grey.
+- Arriving at a URL whose photo is non-featured likewise selects it with
+  hunter mode left **off**.
+- Opening, stepping and closing a timeline walk never changes hunter mode,
+  and toggling hunter mode leaves the walk open.
 
 ### Filters affect markers by greying, never by removing
 

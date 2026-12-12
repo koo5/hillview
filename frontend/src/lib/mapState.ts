@@ -93,34 +93,53 @@ export const anyFeatured = writable<boolean>(false);
 // Whether any photo in range is filtered out by analysis filters
 export const anyFiltered = writable<boolean>(false);
 
-// Hunter mode: disables "featured grays out the rest" behavior + shows advanced UI controls
-// Persisted user preference (localStorage)
-const hunterModePref = localStorageReadOnceSharedStore<boolean>('hunterMode', false);
-// Session-only override from URL photo (null = use preference)
-const hunterModeOverride = writable<boolean | null>(null);
-// Effective hunterMode — override wins if set, otherwise falls back to preference
-export const hunterMode = derived(
-	[hunterModePref, hunterModeOverride],
-	([pref, override]) => override !== null ? override : pref
-);
+// Hunter mode: browse every photo freely even while a featured photo is in range
+// (no "featured grays out the rest"). A persisted preference that ONLY its toolbar
+// button changes — marker clicks, ?photo= URLs and the timeline walk never flip it;
+// they make their photos reachable through photoContext below instead.
+// (Key 'browseAllPhotos', not the old 'hunterMode': the old value was mostly set
+// by curious marker clicks, and also meant "toolbars open".)
+export const hunterMode = localStorageReadOnceSharedStore<boolean>('browseAllPhotos', false);
 
 export function toggleHunterMode() {
-	hunterModeOverride.set(null);
-	hunterModePref.update(v => {
+	hunterMode.update(v => {
 		track(v ? 'hunterModeClickOff' : 'hunterModeClickOn');
 		return !v;
 	});
 }
 
-export function setHunterMode(value: boolean) {
-	hunterModeOverride.set(null);
-	hunterModePref.set(value);
+// Whether the advanced toolbars (sources, filters, tile provider, timeline, hunter
+// mode) are unfolded. Persisted; independent of hunter mode.
+export const toolbarsOpen = localStorageReadOnceSharedStore<boolean>('toolbarsOpen', false);
+
+export function toggleToolbars() {
+	toolbarsOpen.update(v => {
+		track(v ? 'toolbarsClose' : 'toolbarsOpen');
+		return !v;
+	});
+}
+
+// The photo the user deliberately selected (marker click, ?photo= URL, timeline
+// step). A derived primitive, so it notifies only when the uid changes — not on
+// every bearing write.
+export const selectedPhotoUid = derived(bearingState, $b => $b.photoUid ?? null);
+
+/**
+ * The photos the user is explicitly looking at: the selected one plus the open
+ * timeline walk's pinned window. In tourist mode these stay navigable and
+ * un-grayed next to the featured photos, so a curious click on an ordinary
+ * marker shows that photo without opening up the whole sea of ordinary ones —
+ * the next step left/right lands back on a featured neighbour.
+ */
+export function isInPhotoContext(uid: string, selectedUid: string | null, pinned: Set<PhotoId>): boolean {
+	return uid === selectedUid || pinned.has(uid);
 }
 
 
 // URL photo auto-hunterMode: one-shot mechanism
 // When a URL with a photo param loads, we remember the photo UID here.
-// Once the photo appears in photosInRange, we set hunterMode based on its featured status.
+// Once the photo appears in photosInRange, we resolve its heading when the URL omitted one.
+// (A non-featured URL photo needs no hunter mode: it is the selected photo, see isInPhotoContext.)
 let urlRequestedPhotoUid: string | null = null;
 let urlRequestedPhotoBearing: number | undefined;
 
@@ -142,11 +161,6 @@ function resolveUrlRequestedPhoto(photos: PhotoData[]) {
 	if (!urlRequestedPhotoUid) return;
 	const photo = photos.find(p => p.uid === urlRequestedPhotoUid);
 	if (photo) {
-		const shouldBeHunterMode = !photo.featured;
-		if (get(hunterMode) !== shouldBeHunterMode) {
-			console.log(`🢄URL photo ${photo.uid}: featured=${photo.featured}, setting hunterMode override=${shouldBeHunterMode}`);
-			hunterModeOverride.set(shouldBeHunterMode);
-		}
 		urlRequestedPhotoUid = null; // one-shot, before writing reactive state
 		const current = get(bearingState);
 		// Do not overwrite an explicit heading or a user turn made while the photo loaded.
@@ -157,12 +171,15 @@ function resolveUrlRequestedPhoto(photos: PhotoData[]) {
 }
 photosInRange.subscribe(resolveUrlRequestedPhoto);
 
-// Photos eligible for navigation: exclude filtered, and when featured exist exclude non-featured
+// Photos eligible for navigation: exclude filtered, and when featured exist exclude
+// non-featured ones — except the photo context (the selected photo, the open walk).
 export const navigablePhotos = derived(
-	[photosInRange, anyFeatured, hunterMode, overrideFilters],
-	([photos, hasFeatured, hunter, override]) => {
+	[photosInRange, anyFeatured, hunterMode, overrideFilters, selectedPhotoUid, timelinePinned],
+	([photos, hasFeatured, hunter, override, selectedUid, pinned]) => {
 		const navigable = override ? photos : photos.filter(p => !p.filtered);
-		return (!hunter && hasFeatured) ? navigable.filter(p => p.featured) : navigable;
+		return (!hunter && hasFeatured)
+			? navigable.filter(p => p.featured || isInPhotoContext(p.uid, selectedUid, pinned))
+			: navigable;
 	}
 );
 
