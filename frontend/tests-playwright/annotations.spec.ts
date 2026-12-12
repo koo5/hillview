@@ -666,63 +666,89 @@ test.describe('Annotation Tests', () => {
     expect(labels).toEqual(['label-A', 'label-B']);
   });
 
-  test('labels on same edge do not overlap', async ({ page }) => {
-    // Create 3 annotations near the left edge — all should assign to 'left'
-    await enterDrawMode(page);
-    await drawAnnotation(page, 'L1', { x1: 0.05, y1: 0.15, x2: 0.15, y2: 0.25 });
-    await drawAnnotation(page, 'L2', { x1: 0.05, y1: 0.35, x2: 0.15, y2: 0.45 });
-    await drawAnnotation(page, 'L3', { x1: 0.05, y1: 0.55, x2: 0.15, y2: 0.65 });
+  // A label is a slat: a pill of pillW × pillH whose near end sits at
+  // (ox, oy), a short leader above its box, rising to the right at `angle`.
+  type Slat = { id: string; label: string; cx: number; cy: number; ox: number; oy: number; pillW: number; pillH: number; angle: number; forced?: boolean };
 
-    const cmds = await waitForLabels(page, 3);
+  /** The four corners of a slat, in canvas pixels. */
+  function slatCorners(c: Slat) {
+    const cos = Math.cos(c.angle);
+    const sin = Math.sin(c.angle);
+    // along the slat: (cos, -sin); across it, up and to the left: (-sin, -cos)
+    return [[0, 0], [c.pillW, 0], [c.pillW, c.pillH], [0, c.pillH]].map(([along, across]) => ({
+      x: c.ox + along * cos - across * sin,
+      y: c.oy - along * sin - across * cos,
+    }));
+  }
+
+  /** Whether two slats (all rise at the same angle) cover a common area. */
+  function slatsOverlap(a: Slat, b: Slat) {
+    const cos = Math.cos(a.angle);
+    const sin = Math.sin(a.angle);
+    const dx = b.ox - a.ox;
+    const dy = b.oy - a.oy;
+    const along = dx * cos - dy * sin;
+    const across = -dx * sin - dy * cos;
+    return along < a.pillW && along + b.pillW > 0 && across < a.pillH && across + b.pillH > 0;
+  }
+
+  test('labels of neighbouring annotations do not overlap', async ({ page }) => {
+    // Three boxes in a row, close enough that their slats run side by side
+    await enterDrawMode(page);
+    await drawAnnotation(page, 'L1', { x1: 0.2, y1: 0.4, x2: 0.28, y2: 0.5 });
+    await drawAnnotation(page, 'L2', { x1: 0.3, y1: 0.4, x2: 0.38, y2: 0.5 });
+    await drawAnnotation(page, 'L3', { x1: 0.4, y1: 0.4, x2: 0.48, y2: 0.5 });
+
+    const cmds: Slat[] = await waitForLabels(page, 3);
     expect(cmds).toHaveLength(3);
 
-    // All should be on the left edge
-    for (const cmd of cmds) {
-      expect(cmd.edge).toBe('left');
-    }
+    // every label rises from the top of its own box: left to right, like the boxes
+    const sorted = [...cmds].sort((a, b) => a.cx - b.cx);
+    expect(sorted.map((c) => c.label)).toEqual(['L1', 'L2', 'L3']);
 
-    // Sort by vertical position and check no bounding-box overlaps
-    const sorted = [...cmds].sort((a: any, b: any) => a.ty - b.ty);
-    for (let i = 1; i < sorted.length; i++) {
-      const prev = sorted[i - 1];
-      const curr = sorted[i];
-      // Previous pill bottom must not exceed current pill top
-      expect(prev.ty + prev.pillH).toBeLessThanOrEqual(curr.ty);
+    for (let i = 0; i < cmds.length; i++) {
+      for (let j = i + 1; j < cmds.length; j++) {
+        expect(slatsOverlap(cmds[i], cmds[j]), `${cmds[i].label} over ${cmds[j].label}`).toBe(false);
+      }
     }
   });
 
   test('labels stay within canvas bounds', async ({ page }) => {
-    // Annotations near edges but away from toolbar to stress boundary clamping
+    // Boxes near the corners: a slat rises up and to the right of its box, so
+    // the top and the right edge are where it could leave the canvas
     await enterDrawMode(page);
     await drawAnnotation(page, 'TL', { x1: 0.05, y1: 0.15, x2: 0.18, y2: 0.28 });
     await drawAnnotation(page, 'BR', { x1: 0.82, y1: 0.72, x2: 0.95, y2: 0.85 });
 
-    const cmds = await waitForLabels(page, 2);
+    const cmds: Slat[] = await waitForLabels(page, 2);
     expect(cmds).toHaveLength(2);
 
-    // Read canvas dimensions
+    // The canvas in CSS pixels, the unit labels are laid out in (its bitmap
+    // is devicePixelRatio times larger)
     const dims = await page.evaluate(() => {
       const c = document.querySelector('[data-testid="osd-label-canvas"]') as HTMLCanvasElement | null;
-      return c ? { w: c.width, h: c.height } : null;
+      return c ? { w: c.clientWidth, h: c.clientHeight } : null;
     });
     expect(dims).toBeTruthy();
 
     for (const cmd of cmds) {
-      expect(cmd.tx).toBeGreaterThanOrEqual(0);
-      expect(cmd.ty).toBeGreaterThanOrEqual(0);
-      expect(cmd.tx + cmd.pillW).toBeLessThanOrEqual(dims!.w);
-      expect(cmd.ty + cmd.pillH).toBeLessThanOrEqual(dims!.h);
+      for (const corner of slatCorners(cmd)) {
+        expect(corner.x, `${cmd.label} x`).toBeGreaterThanOrEqual(0);
+        expect(corner.y, `${cmd.label} y`).toBeGreaterThanOrEqual(0);
+        expect(corner.x, `${cmd.label} x`).toBeLessThanOrEqual(dims!.w);
+        expect(corner.y, `${cmd.label} y`).toBeLessThanOrEqual(dims!.h);
+      }
     }
   });
 
   test('labels update after annotation is moved', async ({ page }) => {
-    // Create annotation on the left side → label should be on left edge
+    // The label belongs to its box: drawn on the left, it is on the left
     const regionLeft = { x1: 0.05, y1: 0.4, x2: 0.15, y2: 0.6 };
     await enterDrawMode(page);
-    await drawAnnotation(page, 'mover', regionLeft);
+    const box = await drawAnnotation(page, 'mover', regionLeft);
 
-    let cmds = await waitForLabels(page, 1);
-    expect(cmds[0].edge).toBe('left');
+    let cmds: Slat[] = await waitForLabels(page, 1);
+    expect(cmds[0].cx).toBeLessThan(box.width / 2);
 
     // Move annotation to the right side
     await enterEditMode(page);
@@ -730,11 +756,71 @@ test.describe('Annotation Tests', () => {
     await dragAnnotation(page, regionLeft, 0.7, 0);
     await clickSave(page);
 
-    // Labels redraw on rAF after saving, so wait for the changed edge.
-    await expect.poll(async () => (await getLabelCmds(page))[0]?.edge, { timeout: T(5000) }).toBe('right');
+    // Labels redraw on rAF after saving, so wait for the label to follow.
+    await expect.poll(async () => (await getLabelCmds(page))[0]?.cx ?? 0, { timeout: T(5000) }).toBeGreaterThan(box.width / 2);
     cmds = await getLabelCmds(page);
     expect(cmds).toHaveLength(1);
-    expect(cmds[0].edge).toBe('right');
+    expect(cmds[0].label).toBe('mover');
+  });
+
+  // Where two labels would cover each other only one is drawn. The other is
+  // not lost: its box stays, a count says a label is missing, and pointing at
+  // the box shows it. A `?` (a box nobody has named yet) waits its turn: it
+  // has all the room it needs here, and still is not drawn while a name is
+  // missing — nor counted, being no name.
+  test('a label with no room shows on hover and is counted', async ({ page }) => {
+    await enterDrawMode(page);
+    const box = await canvasBox(page);
+    // Box B's top sits on the line box A's slat rises along (up and to the
+    // right at 45°), so the two labels want the same strip of the photo.
+    // In pixels, because 45° on screen is not 45° in canvas fractions.
+    const ax = box.width * 0.4;
+    const ay = box.height * 0.6;
+    const region = (x1: number, y1: number, x2: number, y2: number) => ({
+      x1: x1 / box.width, y1: y1 / box.height, x2: x2 / box.width, y2: y2 / box.height,
+    });
+    const regionA = region(ax - 30, ay, ax + 30, ay + 60);
+    const regionB = region(ax + 30, ay - 50, ax + 70, ay - 10);
+    await drawAnnotation(page, 'crowded label one', regionA);
+    await drawAnnotation(page, 'crowded label two', regionB);
+    await drawAnnotation(page, '?', region(box.width * 0.8, box.height * 0.5, box.width * 0.8 + 60, box.height * 0.5 + 60));
+    await enterViewMode(page);
+
+    const corner = { x: box.x + 5, y: box.y + box.height - 5 };
+    await page.mouse.move(corner.x, corner.y);
+    const chip = page.locator('[data-testid="osd-labels-hidden-count"]');
+    await expect(chip).toHaveText(/1 of 2 labels shown/, { timeout: T(5000) });
+    let cmds: Slat[] = await getLabelCmds(page);
+    expect(cmds).toHaveLength(1);
+    expect(cmds[0].label).toMatch(/^crowded label/);
+
+    // point at the box that went without
+    const hidden = cmds[0].label === 'crowded label one'
+      ? { label: 'crowded label two', region: regionB }
+      : { label: 'crowded label one', region: regionA };
+    await page.mouse.move(
+      box.x + box.width * ((hidden.region.x1 + hidden.region.x2) / 2),
+      box.y + box.height * ((hidden.region.y1 + hidden.region.y2) / 2),
+    );
+    await expect.poll(async () => (await getLabelCmds(page)).length, { timeout: T(5000) }).toBe(2);
+    cmds = await getLabelCmds(page);
+    expect(cmds.filter((c) => c.forced).map((c) => c.label)).toEqual([hidden.label]);
+    // the count is about what the layout had room for, not about the pointer
+    await expect(chip).toHaveText(/1 of 2 labels shown/);
+
+    await page.mouse.move(corner.x, corner.y);
+    await expect.poll(async () => (await getLabelCmds(page)).length, { timeout: T(5000) }).toBe(1);
+
+    // the count is also the way to the rest where there is no pointer to
+    // hover with: it lists the missing names, and picking one shows it
+    await chip.click();
+    const entries = page.locator('[data-testid="osd-hidden-labels-list"] button');
+    await expect(entries).toHaveText([hidden.label], { timeout: T(5000) });
+    await entries.first().click();
+    await expect(page.locator('[data-testid="osd-hidden-labels-menu"]')).toHaveCount(0);
+    await expect
+      .poll(async () => (await getLabelCmds(page)).map((c: Slat) => c.label), { timeout: T(5000) })
+      .toContain(hidden.label);
   });
 
   // ── View-mode context menu ──

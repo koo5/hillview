@@ -15,10 +15,12 @@
 	 * (creates a new DB row, marks the old one is_current=false) to preserve
 	 * edit history.
 	 *
-	 * Edge labels: a transparent <canvas> overlays the OSD container and is
-	 * redrawn on every viewport-change event.  For each annotation the centroid
-	 * is projected from image→screen space; the label is drawn near the nearest
-	 * screen edge, connected to the centroid by a leader line.
+	 * Labels: a transparent <canvas> overlays the OSD container and is redrawn
+	 * on every viewport-change event.  An annotation's label is a slat rising
+	 * from the top of its box — the placement, and the one layout pass, of the
+	 * terrain overlay's peak labels, so the two kinds never cover each other
+	 * and a crowded photo shows the labels that fit (more as the visitor zooms
+	 * in) instead of a leader line per annotation.  See $lib/zoomLabels.
 	 *
 	 * Background close: clicking/tapping the black area outside the image
 	 * closes the viewer (mirroring the original ZoomView behaviour).
@@ -64,10 +66,27 @@
 		labelEvidence,
 		labelText,
 		layoutSkyLabels,
+		slatsOverlap,
+		SKY_LABEL_ANGLE_DEG,
 		type LabelClass,
-		type SkyLabel
+		type SkyLabel,
+		type SkyLabelInput
 	} from '$terrain/peakLabels';
 	import { paintSkyPills, SKY_PILL_PALETTE_PRINT } from '$terrain/labelPills';
+	import {
+		ANNOTATION_LABEL_LEADER,
+		ANNOTATION_PILL_PALETTE,
+		ANNOTATION_PILL_PALETTE_PRINT,
+		annotationLabel,
+		createNameIndex,
+		labelMinScales,
+		placeRailLabels,
+		slatAnchor,
+		slatMeetsAny,
+		slatOnCanvas,
+		spreadOrder,
+		type ScreenRect
+	} from '$lib/zoomLabels';
 	import {
 		fetchTerrainOverlay,
 		loadOverlayDepth,
@@ -306,20 +325,38 @@
 	$: printShareLinkText = printShareUrl ? printShareUrl.replace(/^https?:\/\//, '') : '';
 	$: printShareIsLong = !!printShareUrl && !/\/shared\//.test(printShareUrl);
 
-	/** Overlay canvases track the container 1:1 (setting width/height also
+	// The overlay canvases' size in CSS pixels — the unit everything on them
+	// is laid out, painted and hit-tested in — and the device pixels behind
+	// each: the bitmaps are that much larger, and every draw starts by
+	// scaling its context (overlayContext), so text is as sharp on a phone as
+	// the DOM text beside it. Capped: past 3 the bitmap only costs memory.
+	let overlayW = 0;
+	let overlayH = 0;
+	let overlayDpr = 1;
+
+	/** A canvas's context, scaled so that drawing is in CSS pixels. */
+	function overlayContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
+		const ctx = canvas.getContext('2d');
+		ctx?.setTransform(overlayDpr, 0, 0, overlayDpr, 0, 0);
+		return ctx;
+	}
+
+	/** Overlay canvases track the container (setting width/height also
 	 *  clears them, hence the redraws). A no-op while frozen — see above. */
 	function syncOverlayCanvasSizes() {
 		if (!labelCanvas || !container || renderFrozen()) return;
-		labelCanvas.width  = container.offsetWidth;
-		labelCanvas.height = container.offsetHeight;
-		if (labelLeaderCanvas) {
-			labelLeaderCanvas.width  = container.offsetWidth;
-			labelLeaderCanvas.height = container.offsetHeight;
-		}
+		overlayW = container.offsetWidth;
+		overlayH = container.offsetHeight;
+		overlayDpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
+		labelCanvas.width  = Math.round(overlayW * overlayDpr);
+		labelCanvas.height = Math.round(overlayH * overlayDpr);
 		if (terrainCanvas) {
-			terrainCanvas.width  = container.offsetWidth;
-			terrainCanvas.height = container.offsetHeight;
+			terrainCanvas.width  = Math.round(overlayW * overlayDpr);
+			terrainCanvas.height = Math.round(overlayH * overlayDpr);
 		}
+		// the bitmaps are blank now, whatever the size turned out to be: the
+		// next draw must not take the layout for already painted
+		lastDrawFingerprint = '';
 		printAr = container.offsetWidth / Math.max(1, container.offsetHeight);
 		scheduleDrawLabels();
 		scheduleDrawTerrain();
@@ -449,12 +486,16 @@
 		menuAnchorY = scPt.y + 4; // slight offset below shape
 	}
 
-	/** Clear view-mode selection state and close any open menu. */
-	function clearViewSelection() {
+	/** Clear view-mode selection state and close any open menu (`keepMenu`:
+	 *  the menu up is not the selection's — see pressOnLabel). */
+	function clearViewSelection(keepMenu = false) {
+		// the selected annotation's label shows even where it lost its place
+		// in the layout; the selection going takes that label with it
+		if (viewSelectedAnnotation) scheduleDrawLabels();
 		viewSelectedAnnotation = null;
 		viewSelectedGeometry = null;
 		textModalContent = null;
-		closeDropdownMenu();
+		if (!keepMenu) closeDropdownMenu();
 	}
 
 	/** Map URL for a coordinate pair from an annotation body (see
@@ -613,9 +654,9 @@
 	}
 
 	/** Show annotation context menu when a label pill is clicked. */
-	function handleLabelClick(e: MouseEvent, cmd: LabelDrawCmd) {
-		if (annotationMode !== 'view' || !cmd.id) return;
-		const ann = annotations.find(a => a.id === cmd.id);
+	function handleLabelClick(e: MouseEvent, pill: AnnotationPill) {
+		if (annotationMode !== 'view' || !pill.id) return;
+		const ann = annotations.find(a => a.id === pill.id);
 		if (!ann) return;
 		const items = buildAnnotationMenuItems(ann);
 		const target = e.currentTarget as HTMLElement;
@@ -628,16 +669,37 @@
 	/** Handle label click detected via OSD canvas-click hit-testing.
 	 *  Used instead of button onclick since labels have pointer-events: none
 	 *  to let touch events pass through to OSD for pinch-zoom. */
-	function handleCanvasLabelClick(cmd: LabelDrawCmd) {
-		if (!cmd.id) return;
-		const ann = annotations.find(a => a.id === cmd.id);
+	// A press that begins on a label belongs to the label. Slats lie over the
+	// photo, often over another annotation's box, and annotorious would select
+	// that box from the same tap — two menus for one tap, the wrong one last.
+	// Its select action is a function asked per click, after this pointerdown
+	// (capture phase), so the box under a label is simply not selectable for
+	// the length of that press.
+	let pressOnLabel = false;
+	function onLabelPress(e: PointerEvent) {
+		if (!container) return;
+		const box = container.getBoundingClientRect();
+		pressOnLabel =
+			annotationMode === 'view' &&
+			!!hitSkyLabel(annotationPills, e.clientX - box.left, e.clientY - box.top, 4 * annotationScale);
+	}
+
+	function handleCanvasLabelClick(pill: AnnotationPill) {
+		if (!pill.id) return;
+		const ann = annotations.find(a => a.id === pill.id);
 		if (!ann) return;
 		const items = buildAnnotationMenuItems(ann);
 		const containerRect = container.getBoundingClientRect();
-		showDropdownMenuAt(items, containerRect.left + cmd.tx, containerRect.top + cmd.ty + cmd.pillH, {
-			anchor: 'top-left',
-			testId: 'annotation-context-menu',
-		});
+		// The menu hangs from the slat's origin, the end nearest its box.
+		// Opened after this event, not in it: canvas-click is raised from the
+		// pointerup, and the dropdown closes itself on any pointerup outside
+		// it — opened here it is gone again before it was ever seen.
+		setTimeout(() => {
+			showDropdownMenuAt(items, containerRect.left + pill.ox, containerRect.top + pill.oy + 4, {
+				anchor: 'top-left',
+				testId: 'annotation-context-menu',
+			});
+		}, 0);
 	}
 
 	/** Open the context menu for the view-selected annotation, hanging from the
@@ -656,13 +718,14 @@
 
 	let isLoading = true;
 	let labelCanvas: HTMLCanvasElement | null = null;
-	/** the annotation leaders, on their own layer UNDER the terrain canvas so
-	 *  they pass beneath the slats while the pills (labelCanvas) stay on top */
-	let labelLeaderCanvas: HTMLCanvasElement | null = null;
 	let resizeObserver: ResizeObserver | null = null;
-	// The bottom strip (title + terrain attribution); its measured height is
-	// fed to the label layouter so bottom-edge pills stay above the chrome.
+	// The bottom strip (label count, title, terrain attribution).
 	let bottomChromeEl: HTMLDivElement | null = null;
+	// the print view's QR tile: no label runs under it (see ensureLabelLayout)
+	let printQrEl: HTMLDivElement | null = null;
+	// the top chrome the labels keep out from under (see ensureLabelLayout)
+	let toolbarEl: HTMLDivElement | null = null;
+	let closeBtnEl: HTMLButtonElement | null = null;
 	// Small screens collapse the attribution behind an ⓘ toggle (desktop
 	// ignores this — the media query only applies the collapsed class there).
 	// Resets per zoomview open, so a phone always starts collapsed.
@@ -899,23 +962,61 @@
 	// Tile-source construction lives in $zoomview/tileSource (extracted for
 	// reuse by the enrichment workbench; unit-tested there).
 
-	// Pre-parsed annotation data for drawLabels — rebuilt only when annotations change
+	// Pre-parsed annotation data for the label layout — rebuilt only when annotations change
 	interface ParsedAnnotation {
 		dbId: string;
+		/** what the pill shows (the first text segment, shortened) … */
 		label: string;
-		// Image-space centroid
-		imgCx: number;
-		imgCy: number;
+		/** … and the same unshortened */
+		full: string;
+		/** "?": a box without a name yet — the last to get room for a label */
+		placeholder: boolean;
+		detection: boolean;
+		// Image-space box
+		x0: number;
+		y0: number;
+		x1: number;
+		y1: number;
 	}
 	let parsedAnnotations: ParsedAnnotation[] = [];
+	// The order labels claim room in (indices into parsedAnnotations): named
+	// annotations spread evenly over the photo, then detections; the "?"
+	// boxes queue separately, behind the terrain labels. It depends on the
+	// annotations alone, never on the view, so neither panning nor zooming
+	// reshuffles it.
+	let labelOrderNamed: number[] = [];
+	let labelOrderPlaceholders: number[] = [];
+	/** "does an annotation already say this name, here?" — the terrain label
+	 *  an annotation repeats is not shown */
+	let annotationNamedAt: (name: string, x: number, tolerance: number) => boolean = () => false;
+
+	function rankParsedAnnotations() {
+		const spread = (keep: (p: ParsedAnnotation) => boolean) => {
+			const idx = parsedAnnotations.map((_, i) => i).filter((i) => keep(parsedAnnotations[i]));
+			return spreadOrder(
+				idx.map((i) => {
+					const p = parsedAnnotations[i];
+					return { x: (p.x0 + p.x1) / 2, y: (p.y0 + p.y1) / 2, weight: (p.x1 - p.x0) * (p.y1 - p.y0) };
+				})
+			).map((j) => idx[j]);
+		};
+		labelOrderNamed = [
+			...spread((p) => !p.detection && !p.placeholder),
+			...spread((p) => p.detection)
+		];
+		labelOrderPlaceholders = spread((p) => !p.detection && p.placeholder);
+		annotationNamedAt = createNameIndex(
+			parsedAnnotations
+				.filter((p) => !p.detection && !p.placeholder)
+				.map((p) => ({ name: p.full, x0: p.x0, x1: p.x1 }))
+		);
+	}
 
 	function rebuildParsedAnnotations() {
 		const dims = getImageDims();
 		parsedAnnotations = [];
 		for (const ann of $showAnnotations ? annotations : []) {
-			if (!ann.body) continue;
-			const firstItem = parseAnnotationBody(ann.body)[0];
-			const label = firstItem ? firstItem.value : ann.body;
+			const label = annotationLabel(ann.body);
 			if (!label) continue;
 
 			const raw = ann.target as any;
@@ -934,7 +1035,7 @@
 			} else {
 				continue;
 			}
-			parsedAnnotations.push({ dbId: ann.id, label, imgCx: sx + sw / 2, imgCy: sy + sh / 2 });
+			parsedAnnotations.push({ dbId: ann.id, ...label, detection: false, x0: sx, y0: sy, x1: sx + sw, y1: sy + sh });
 		}
 		// Detection bboxes are pixel coords in detection space — rescale into
 		// the displayed image space (same conversion as the rectangles)
@@ -942,14 +1043,21 @@
 			const { fx, fy } = detectionScaleFactors();
 			for (let i = 0; i < detectionObjects.length; i++) {
 				const b = detectionObjects[i].bbox;
+				const label = detectionLabel(detectionObjects[i]);
 				parsedAnnotations.push({
 					dbId: DETECTION_ID_PREFIX + i,
-					label: detectionLabel(detectionObjects[i]),
-					imgCx: ((b.x1 + b.x2) / 2) * fx,
-					imgCy: ((b.y1 + b.y2) / 2) * fy,
+					label,
+					full: label,
+					placeholder: false,
+					detection: true,
+					x0: b.x1 * fx,
+					y0: b.y1 * fy,
+					x1: b.x2 * fx,
+					y1: b.y2 * fy,
 				});
 			}
 		}
+		rankParsedAnnotations();
 		lastDrawFingerprint = '';
 		console.log('[OSD] rebuildParsedAnnotations:', parsedAnnotations.length, 'labels');
 	}
@@ -966,13 +1074,12 @@
 		}
 	}
 
-	// Redraw labels when the bottom chrome's occupants change (overlay toggle,
-	// a different overlay document, entering/leaving annotation modes, the
-	// attribution expanding from its small-screen ⓘ): Svelte flushes the DOM
-	// first, the rAF draw then measures the strip's new height.
+	// Re-lay the labels when the terrain overlay comes, goes or is replaced
+	// by another photo's: its labels share the one layout with the
+	// annotations', and neither change moves the view.
 	$: if (labelCanvas) {
-		void $showTerrainOverlay; void terrainOverlay; void annotationMode;
-		void attributionExpanded;
+		void $showTerrainOverlay; void terrainOverlay;
+		lastDrawFingerprint = '';
 		scheduleDrawLabels();
 	}
 
@@ -1037,27 +1144,21 @@
 	// Fingerprint of last drawn state — skip redraw if nothing changed
 	let lastDrawFingerprint = '';
 
-	import {
-		buildLabelCommands,
-		resolveOverlaps,
-		LABEL_PAD,
-		LABEL_PILL_H,
-		LABEL_GAP,
-		type LabelInput,
-		type LabelDrawCmd
-	} from '$zoomview/labelLayout';
-	import { paintLabels, LABEL_PALETTE_PRINT } from '$zoomview/labelPaint';
+	import { LABEL_PAD, LABEL_PILL_H } from '$zoomview/labelLayout';
 	import { toW3cAnnotation } from '$zoomview/annotationTargets';
 	import { OSD_VIEWER_DEFAULTS, initialSourceFor, swapInMainSource } from '$zoomview/viewerInit';
 
 	const BASE_LABEL_FONT_SIZE = 12;
 	const LABEL_FONT_FAMILY = 'system-ui,sans-serif';
-	const BASE_LABEL_MARGIN = 14;
 	const BASE_LEADER_WIDTH = 1.5;
-	const BASE_LEADER_DASH = 15;
-	const BASE_PILL_RADIUS = 4;
-	const BASE_TEXT_BASELINE_OFFSET = 5;
 	const BASE_ANNOTATION_STROKE_WIDTH = 1.5;
+	// a terrain label repeats an annotation when it carries the same name
+	// within this fraction of the image width of the annotation's box
+	const SAME_NAME_REACH = 0.01;
+	// the annotation look of the shared slat painter is ANNOTATION_PILL_PALETTE
+	// ($lib/zoomLabels, shared with the admin graduation viewer): green like
+	// the boxes; a detection's pill brings its own red (see getAnnotatorStyle)
+	const DETECTION_LABEL_STROKE = 'rgba(255,51,51,0.9)';
 	/** zoom factor per wheel notch with Shift held (plain wheel: zoomPerScroll) */
 	const FINE_ZOOM_PER_SCROLL = 1.15;
 	// terrain slats at scale 1 (see paintSkyPills / layoutSkyLabels)
@@ -1076,15 +1177,6 @@
 		const scale = annotationScale;
 		return {
 			scale,
-			labelFont: `bold ${BASE_LABEL_FONT_SIZE * scale}px ${LABEL_FONT_FAMILY}`,
-			labelPad: LABEL_PAD * scale,
-			labelPillH: LABEL_PILL_H * scale,
-			labelGap: LABEL_GAP * scale,
-			labelMargin: BASE_LABEL_MARGIN * scale,
-			leaderWidth: BASE_LEADER_WIDTH * scale,
-			leaderDash: BASE_LEADER_DASH * scale,
-			pillRadius: BASE_PILL_RADIUS * scale,
-			textBaselineOffset: BASE_TEXT_BASELINE_OFFSET * scale,
 			strokeWidth: BASE_ANNOTATION_STROKE_WIDTH * scale,
 		};
 	};
@@ -1171,79 +1263,515 @@
 		});
 	}
 
-	let labelDrawCmds: LabelDrawCmd[] = [];
+	// ---- one label layout for annotations and terrain labels ----
+	//
+	// Both kinds are slats rising from their anchors (layoutSkyLabels), placed
+	// in ONE pass so neither is drawn across the other: named annotations
+	// first (the visitor's own content), then the terrain overlay's labels,
+	// then "?" boxes. A label that does not fit is not shown — its box still
+	// is, and still opens its menu — and gets its turn when the visitor zooms
+	// in. Nothing is culled against the canvas before placing, so which labels
+	// show depends on the zoom alone: panning slides them, it never swaps them.
+	type LabelCandidate = SkyLabelInput & {
+		src: 'annotation' | 'terrain';
+		/** annotation: unshortened text, own outline colour, box on screen,
+		 *  a `?` nobody has named yet */
+		full?: string;
+		stroke?: string;
+		boxVisible?: boolean;
+		placeholder?: boolean;
+		detection?: boolean;
+		/** annotation: its box on screen; and whether the view has moved the
+		 *  label off its plain anchor (slid down a box, hung under one) */
+		rect?: ScreenRect;
+		slid?: boolean;
+		/** the label's plain anchor in image pixels (an annotation's: the
+		 *  top-centre of its box, wherever the view has slid the slat to) */
+		ix: number;
+		iy: number;
+		/** terrain: what the label claims */
+		kind?: string;
+		cls?: LabelClass;
+		facts?: OverlayLabel;
+	};
+	type AnnotationPill = SkyLabel &
+		LabelCandidate & {
+			/** shown although it lost its place: the hovered / selected annotation */
+			forced?: boolean;
+			/** found its place off the photo, in the band above or below it */
+			rail?: 'top' | 'bottom';
+		};
+	// from which zoom each label shows (labelMinScales), for the candidate
+	// list it was worked out for
+	let minScaleCache: { key: string; scales: number[] } = { key: '', scales: [] };
+	let annotationPills: AnnotationPill[] = [];
+	// annotations whose box is on screen, and how many of them got no label
+	let visibleAnnotationCount = 0;
+	let hiddenLabelCount = 0;
+	/** the annotation under the mouse: its label shows even where it lost its place */
+	let hoveredLabelId: string | null = null;
+	/** the annotation picked from the list of hidden names: its label shows
+	 *  until the next tap, wherever the layout stands */
+	let focusedLabelId: string | null = null;
+	/** the names in view the layout had no room for (the count's list) */
+	let hiddenLabelList: { id: string; label: string }[] = [];
+	let hiddenLabelMenu: { id: string; label: string }[] = [];
+	let hiddenChipEl: HTMLButtonElement | null = null;
+	// bumped by every new layout; each canvas remembers the one it painted
+	let layoutSeq = 0;
+	let paintedLabelSeq = -1;
+	let paintedTerrainSeq = -1;
 
-	function drawLabelsNow() {
-		if (!labelCanvas || !viewer?.viewport) return;
-		const W = labelCanvas.width;
-		const H = labelCanvas.height;
-
-		const ctx = labelCanvas.getContext('2d');
-		if (!ctx) return;
-		const {
-			labelFont,
-			labelPad,
-			labelPillH,
-			labelGap,
-			labelMargin,
-			leaderWidth,
-			leaderDash,
-			pillRadius,
-			textBaselineOffset
-		} = scaled();
-		ctx.font = labelFont;
-
-		// Convert image-space annotations to screen-space inputs
-		const item = getMainTiledImage();
-		if (!item) return;
-		const inputs: LabelInput[] = [];
-		for (const { dbId, label, imgCx, imgCy } of parsedAnnotations) {
-			const vpPt = item.imageToViewportCoordinates(imgCx, imgCy);
-			const scPt = viewer.viewport.viewportToViewerElementCoordinates(vpPt);
-			const cx = Math.round(scPt.x);
-			const cy = Math.round(scPt.y);
-			const tw = ctx.measureText(label).width;
-			const pillW = tw + labelPad * 2;
-			inputs.push({ label, cx, cy, pillW, id: dbId });
+	// measureText is the expensive part of a layout and the answers never
+	// change: one per (font, text)
+	const textWidths = new Map<string, number>();
+	function labelTextWidth(ctx: CanvasRenderingContext2D, font: string, text: string): number {
+		const key = `${font}\n${text}`;
+		let w = textWidths.get(key);
+		if (w === undefined) {
+			if (textWidths.size > 5000) textWidths.clear();
+			ctx.font = font;
+			w = ctx.measureText(text).width;
+			textWidths.set(key, w);
 		}
+		return w;
+	}
 
-		// Keep bottom-edge pills above the bottom chrome (title + attribution).
-		// The strip's height is part of the fingerprint: toggling the overlay
-		// changes the inset without moving any centroid, and the stale-anchor
-		// skip below must not eat that redraw.
-		const bottomInset = bottomChromeEl?.offsetHeight ?? 0;
-		const { cmds, fingerprint } = buildLabelCommands(inputs, W, H, labelMargin, {
-			pillH: labelPillH,
-			bottomInset
-		});
-		const fp = `${fingerprint};bi${bottomInset};p${printMode ? 1 : 0}`;
+	/** Lay out every label for the current view — unless that view is already
+	 *  laid out (lastDrawFingerprint, which whatever changes the labels
+	 *  without moving the view clears). */
+	function ensureLabelLayout() {
+		if (!labelCanvas || !viewer?.viewport) return;
+		const ctx = labelCanvas.getContext('2d');
+		const item = getMainTiledImage();
+		const size = item?.getContentSize();
+		if (!ctx || !item || !size?.x || !size?.y) return;
+		const W = overlayW;
+		const H = overlayH;
+		const to = imageToScreenAffine(item);
+		const k = annotationScale;
+		const terrain = $showTerrainOverlay ? terrainOverlay : null;
+		const forced = [hoveredLabelId, viewSelectedAnnotation?.id, focusedLabelId].filter((id): id is string => !!id);
+		// what sits on top of the photo's upper edge: the toolbar and the
+		// close button, as spans of the canvas with the height they cover
+		const box = container?.getBoundingClientRect();
+		const topChrome = box
+			? [toolbarEl, closeBtnEl].flatMap((el) => {
+					const r = el?.getBoundingClientRect();
+					return r && r.width > 0
+						? [{ x0: r.left - box.left, x1: r.right - box.left, bottom: r.bottom - box.top }]
+						: [];
+				})
+			: [];
+		// what a label placed in the bands must not cover: that chrome, the
+		// title and the notices at the bottom, and on the print sheet the QR
+		// tile — which is the one thing no label at all may run under
+		const screenRect = (el: Element | null | undefined): ScreenRect[] => {
+			const r = box && el?.getBoundingClientRect();
+			return r && box && r.width > 0 && r.height > 0
+				? [{ x0: r.left - box.left, y0: r.top - box.top, x1: r.right - box.left, y1: r.bottom - box.top }]
+				: [];
+		};
+		const qrTile = printMode ? screenRect(printQrEl) : [];
+		const keepClear: ScreenRect[] = [
+			...topChrome.map((c) => ({ x0: c.x0, y0: 0, x1: c.x1, y1: c.bottom })),
+			...Array.from(bottomChromeEl?.children ?? []).flatMap(screenRect),
+			...qrTile
+		];
+
+		// the view (where two opposite image corners land), and everything
+		// else a layout depends on that can change under an unmoved view
+		const fp = [
+			W,
+			H,
+			k,
+			printMode ? 1 : 0,
+			to.x(0, 0).toFixed(2),
+			to.y(0, 0).toFixed(2),
+			to.x(size.x, size.y).toFixed(2),
+			to.y(size.x, size.y).toFixed(2),
+			terrain ? `fog${terrainFogKm ?? ''}` : '',
+			forced.join(','),
+			keepClear.map((c) => [c.x0, c.y0, c.x1, c.y1].map(Math.round).join(':')).join(',')
+		].join('|');
 		if (fp === lastDrawFingerprint) return;
 		lastDrawFingerprint = fp;
 
-		resolveOverlaps(cmds, W, H, { gap: labelGap, bottomInset });
-
-		// Expose resolved label state for Playwright tests and render clickable overlays
-		if (typeof window !== 'undefined') {
-			(window as any).__labelDebugCmds = cmds;
-		}
-		labelDrawCmds = cmds;
-
-		// Painting lives in $zoomview/labelPaint (extracted for reuse by the
-		// enrichment workbench; op sequence pinned by unit tests there).
-		// Leaders on their own canvas under the terrain slats, pills on top
-		// of everything (see the layer order where the canvases are made).
-		const paintStyle = {
-			labelFont,
-			labelPad,
-			leaderWidth: printMode ? leaderWidth * PRINT_LEADER_WIDTH_MUL : leaderWidth,
-			leaderDash,
-			pillRadius,
-			textBaselineOffset,
-			palette: printMode ? LABEL_PALETTE_PRINT : undefined
+		const angle = (SKY_LABEL_ANGLE_DEG * Math.PI) / 180;
+		const sin = Math.sin(angle);
+		const cos = Math.cos(angle);
+		const annotationFont = `bold ${BASE_LABEL_FONT_SIZE * k}px ${LABEL_FONT_FAMILY}`;
+		const annotationPillH = LABEL_PILL_H * k;
+		const annotationLeader = ANNOTATION_LABEL_LEADER * k;
+		const annotationCandidate = (idx: number): LabelCandidate => {
+			const p = parsedAnnotations[idx];
+			const ax = to.x(p.x0, p.y0);
+			const ay = to.y(p.x0, p.y0);
+			const bx = to.x(p.x1, p.y1);
+			const by = to.y(p.x1, p.y1);
+			const pillW = labelTextWidth(ctx, annotationFont, p.label) + LABEL_PAD * 2 * k;
+			// the highest anchor whose whole slat still fits under the canvas
+			// top: a box up there carries its label inside itself
+			const minY = annotationLeader + pillW * sin + annotationPillH * cos + 2;
+			const rect = { x0: Math.min(ax, bx), y0: Math.min(ay, by), x1: Math.max(ax, bx), y1: Math.max(ay, by) };
+			let anchor = slatAnchor(rect, W, H, minY);
+			// … and under the toolbar or the close button, where the slat would
+			// rise into one: the same slide, by that much more. A box too
+			// short to slide in hangs its label below itself (anchor.drop).
+			const pad = 4 * k;
+			const under = topChrome
+				.filter((c) => anchor.cx + pillW * cos > c.x0 - pad && anchor.cx - annotationPillH * sin < c.x1 + pad)
+				.reduce((m, c) => Math.max(m, c.bottom + pad), 0);
+			if (under > 0 && anchor.visible) anchor = slatAnchor(rect, W, H, minY + under);
+			return {
+				src: 'annotation',
+				id: p.dbId,
+				label: p.label,
+				full: p.full,
+				cx: anchor.cx,
+				cy: anchor.cy,
+				pillW,
+				pillH: annotationPillH,
+				// negative where the label hangs: the slat then starts below
+				// its anchor, and the leader runs down to it
+				leader: annotationLeader - anchor.drop,
+				stroke: p.detection ? DETECTION_LABEL_STROKE : undefined,
+				boxVisible: anchor.visible,
+				placeholder: p.placeholder,
+				detection: p.detection,
+				rect,
+				slid:
+					anchor.visible &&
+					(anchor.drop > 0 || Math.abs(anchor.cy - rect.y0) > 0.01 || Math.abs(anchor.cx - (rect.x0 + rect.x1) / 2) > 0.01),
+				ix: (p.x0 + p.x1) / 2,
+				iy: p.y0
+			};
 		};
-		const leaderCtx = labelLeaderCanvas?.getContext('2d');
-		if (leaderCtx) paintLabels(leaderCtx, W, H, cmds, { ...paintStyle, pass: 'leaders' });
-		paintLabels(ctx, W, H, cmds, { ...paintStyle, pass: leaderCtx ? 'pills' : 'all' });
+
+		const candidates: LabelCandidate[] = labelOrderNamed.map(annotationCandidate);
+		if (terrain) {
+			// the fit is scale-invariant, so the image's own pixel space is as
+			// valid a box as the bench's contain-fitted one (see drawTerrainNow)
+			const proj = createOverlayProjector(effectiveFit(terrain), size.x, size.y);
+			const terrainFont = `${TERRAIN_LABEL_FONT_PX * k}px system-ui, sans-serif`;
+			const fogKm = terrainFogKm ?? fogBounds(terrain).defaultKm;
+			const fogM = fogKm !== null ? fogKm * 1000 : Infinity;
+			const sameSpot = size.x * SAME_NAME_REACH;
+			for (const m of terrain.labels ?? []) {
+				// labels are baked out to the document's max range; the fog cuts them
+				if (m.distance_m > fogM) continue;
+				const pt = proj.projectAzimuth(m.azimuth_deg, m.elev_deg);
+				if (!pt) continue;
+				// an annotation already names it, right here: the visitor's
+				// label stands, the computed one would only repeat it
+				if (annotationNamedAt(m.name, pt.x, sameSpot)) continue;
+				const label = labelText(m, { km: true });
+				candidates.push({
+					src: 'terrain',
+					label,
+					cx: to.x(pt.x, pt.y),
+					cy: to.y(pt.x, pt.y),
+					pillW: Math.ceil(labelTextWidth(ctx, terrainFont, label)) + TERRAIN_LABEL_PAD_PX * 2 * k,
+					kind: m.kind,
+					cls: m.class ?? 'mass',
+					facts: m,
+					ix: pt.x,
+					iy: pt.y
+				});
+			}
+		}
+		for (const idx of labelOrderPlaceholders) candidates.push(annotationCandidate(idx));
+
+		const gap = TERRAIN_LABEL_GAP * k;
+		const terrainPillH = TERRAIN_LABEL_PILL_H * k;
+		const terrainLeader = TERRAIN_LABEL_LEADER * k;
+		// Zooming in must only ever add labels. Placed greedily at every zoom
+		// a label can vanish on the way in (its neighbour appears and takes
+		// its room); so each label shows from its own scale on, the one from
+		// which nothing before it covers it any more (labelMinScales). The
+		// scales depend on the labels alone, not on the view: worked out once
+		// per set of labels. With the photo rotated on screen the slats'
+		// geometry is another, and the plain greedy layout stands in.
+		const scale = to.x(1, 0) - to.x(0, 0);
+		const upright = scale > 0 && Math.abs(to.y(1, 0) - to.y(0, 0)) < 1e-9 * scale;
+		let due = candidates;
+		if (upright) {
+			let h = candidates.length;
+			for (const c of candidates) {
+				h = (Math.imul(h, 31) + Math.round(c.ix * 4)) | 0;
+				h = (Math.imul(h, 31) + Math.round(c.iy * 4)) | 0;
+				h = (Math.imul(h, 31) + Math.round(c.pillW * 4) + (c.src === 'annotation' ? 1 : 0)) | 0;
+			}
+			const key = `${candidates.length}|${h}|${k}`;
+			if (minScaleCache.key !== key) {
+				minScaleCache = {
+					key,
+					scales: labelMinScales(
+						candidates.map((c) => ({
+							x: c.ix,
+							y: c.iy,
+							pillW: c.pillW,
+							// the label's nominal slat: where the view has slid one
+							// (c.leader) is this frame's business, not the ranking's
+							pillH: c.src === 'annotation' ? annotationPillH : terrainPillH,
+							leader: c.src === 'annotation' ? annotationLeader : terrainLeader
+						})),
+						gap,
+						SKY_LABEL_ANGLE_DEG
+					)
+				};
+			}
+			const scales = minScaleCache.scales;
+			due = candidates.filter((_, i) => scale >= scales[i]);
+		}
+		// on the print sheet nothing runs under the QR tile: a label that
+		// would is left out here (and may still find a place in a band)
+		if (qrTile.length) {
+			due = due.filter(
+				(c) =>
+					!slatMeetsAny(
+						{ ...c, pillH: c.pillH ?? terrainPillH, angle, ox: c.cx, oy: c.cy - (c.leader ?? terrainLeader) },
+						qrTile
+					)
+			);
+		}
+
+		// The labels on their plain anchors are clear of each other by
+		// construction (above). One the view has slid somewhere else — down a
+		// box whose top is off screen, under a box too short for it — is not
+		// part of that bargain: its plain place has left the screen and it
+		// stays as a courtesy. So those go second, and take what room is left:
+		// each tries its place, then further down its box, a slat's pitch at
+		// a time. Zoomed into a tall box, its name is still there to be read.
+		const slidOnes = upright ? due.filter((c) => c.slid) : [];
+		const placed: (LabelCandidate & SkyLabel & { rail?: 'top' | 'bottom' })[] = layoutSkyLabels(
+			upright ? due.filter((c) => !c.slid) : due,
+			W,
+			H,
+			{ pillH: terrainPillH, leader: terrainLeader, gap, cull: false }
+		);
+		const pitch = (annotationPillH + gap) / cos + 1;
+		for (const c of slidOnes) {
+			const hangs = (c.leader ?? annotationLeader) < annotationLeader;
+			for (let n = 0; n < 8; n++) {
+				const cy = c.cy + n * pitch;
+				if (n > 0 && (hangs || !c.rect || cy > c.rect.y1)) break;
+				const slat = { ...c, cy, pillH: annotationPillH, angle, ox: c.cx, oy: cy - (c.leader ?? annotationLeader) };
+				if (placed.some((p) => slatsOverlap(p, slat, gap)) || slatMeetsAny(slat, qrTile)) continue;
+				placed.push(slat);
+				break;
+			}
+		}
+
+		// Rails: a panorama fitted to the window is a strip of photo between
+		// two empty bands. The names that found no room on the photo are
+		// offered the bands (placeRailLabels) — the visitor's own names only,
+		// in their order of priority; a `?`, a detection or a computed terrain
+		// label has no business out there.
+		if (upright) {
+			const photoTop = to.y(0, 0);
+			const photoBottom = to.y(0, size.y);
+			if (photoTop > annotationPillH * 2 || H - photoBottom > annotationPillH * 2) {
+				const has = new Set(placed.map((p) => p.id));
+				const waiting = candidates.filter(
+					(c): c is LabelCandidate & { rect: ScreenRect } =>
+						c.src === 'annotation' && !c.placeholder && !c.detection && !!c.rect && !has.has(c.id)
+				);
+				placed.push(
+					...placeRailLabels(waiting, placed, { photoTop, photoBottom, top: 2, bottom: H - 2 }, {
+						pillH: annotationPillH,
+						gap,
+						angleDeg: SKY_LABEL_ANGLE_DEG,
+						avoid: keepClear
+					})
+				);
+			}
+		}
+
+		// what is on screen goes to the painters; an off-screen slat only took
+		// part so that the result does not depend on the pan
+		const labelled = new Set<string>();
+		const annotationShown: AnnotationPill[] = [];
+		const terrainShown: typeof terrainPills = [];
+		for (const p of placed) {
+			if (p.src === 'annotation' && p.id) labelled.add(p.id);
+			if (!slatOnCanvas(p, W, H)) continue;
+			if (p.src === 'annotation') annotationShown.push(p);
+			else terrainShown.push(p as (typeof terrainPills)[number]);
+		}
+		// A `?` is the last thing to show: while a name in view is still
+		// waiting for room, no placeholder is drawn — a screen of question
+		// marks beside unlabelled landmarks reads as if nothing were known.
+		// (They still take part in the layout, last, so they cost nobody a
+		// place; and this is the one thing a pan can switch, as the unnamed
+		// box that was holding them back leaves the view.)
+		const nameWaiting = candidates.some(
+			(c) => c.src === 'annotation' && !c.placeholder && c.boxVisible && !!c.id && !labelled.has(c.id)
+		);
+		if (nameWaiting) {
+			for (let i = annotationShown.length - 1; i >= 0; i--) {
+				if (annotationShown[i].placeholder) annotationShown.splice(i, 1);
+			}
+			for (const c of candidates) if (c.placeholder && c.id) labelled.delete(c.id);
+		}
+		let visible = 0;
+		let hidden = 0;
+		const hiddenNames: { id: string; label: string }[] = [];
+		// "in view" is the box or its label: a slat can reach onto the screen
+		// from a box just off it, and the count must agree with the picture
+		const slatInView = new Set(annotationShown.map((p) => p.id));
+		for (const c of candidates) {
+			if (c.src !== 'annotation' || !c.id) continue;
+			if (!c.boxVisible && !slatInView.has(c.id)) continue;
+			// the count is of names: a `?` without its pill is no label lost
+			if (!c.placeholder) visible++;
+			if (labelled.has(c.id)) continue;
+			// counted as hidden even while the pointer reveals it: the count
+			// says what the layout had room for, and must not flicker on hover
+			if (!c.placeholder) {
+				hidden++;
+				hiddenNames.push({ id: c.id, label: c.full ?? c.label });
+			}
+			if (forced.includes(c.id)) {
+				annotationShown.push({
+					...c,
+					pillH: c.pillH ?? annotationPillH,
+					angle,
+					ox: c.cx,
+					oy: c.cy - (c.leader ?? annotationLeader),
+					forced: true
+				});
+			}
+		}
+		annotationPills = annotationShown;
+		terrainPills = terrainShown;
+		hiddenLabelList = hiddenNames;
+		if (visible !== visibleAnnotationCount) visibleAnnotationCount = visible;
+		if (hidden !== hiddenLabelCount) hiddenLabelCount = hidden;
+		layoutSeq++;
+	}
+
+	function drawLabelsNow() {
+		if (!labelCanvas || !viewer?.viewport) return;
+		ensureLabelLayout();
+		// the terrain canvas paints from the same layout: an annotation that
+		// moved may have freed, or taken, a terrain label's place
+		if (paintedTerrainSeq !== layoutSeq) scheduleDrawTerrain();
+		if (paintedLabelSeq === layoutSeq) return;
+		paintedLabelSeq = layoutSeq;
+
+		const ctx = overlayContext(labelCanvas);
+		if (!ctx) return;
+		const k = annotationScale;
+		ctx.clearRect(0, 0, overlayW, overlayH);
+		ctx.font = `bold ${BASE_LABEL_FONT_SIZE * k}px ${LABEL_FONT_FAMILY}`;
+		// Painting is the terrain slats' own painter ($terrain/labelPills),
+		// with the annotation look: no anchor dot (the box is the marker), the
+		// leader starting on the box's edge, an outline in the box's colour.
+		// On paper every pill is black on white — the colours are a screen thing.
+		// A rail label's long leader is not drawn here but on the canvas
+		// below (drawTerrainNow), under the terrain slats it crosses; this
+		// canvas gets its pill, with nothing left of the leader.
+		paintSkyPills(
+			ctx,
+			annotationPills.map((p) => ({
+				...p,
+				...(p.rail ? { cx: p.ox, cy: p.oy } : {}),
+				...(printMode ? { stroke: undefined } : {})
+			})),
+			{
+				scale: k,
+				anchorDot: false,
+				leaderLift: 0,
+				leaderWidth: printMode ? BASE_LEADER_WIDTH * PRINT_LEADER_WIDTH_MUL : BASE_LEADER_WIDTH,
+				palette: printMode ? ANNOTATION_PILL_PALETTE_PRINT : ANNOTATION_PILL_PALETTE
+			}
+		);
+
+		// Expose resolved label state for Playwright tests
+		if (typeof window !== 'undefined') {
+			(window as any).__labelDebugCmds = annotationPills;
+			(window as any).__labelDebugTerrainCmds = terrainPills;
+			(window as any).__labelDebugStats = {
+				visible: visibleAnnotationCount,
+				hidden: hiddenLabelCount,
+				terrain: terrainPills.length,
+				rail: annotationPills.filter((p) => p.rail).length,
+				hiddenIds: hiddenLabelList.map((h) => h.id)
+			};
+		}
+	}
+
+	/** The annotation under the mouse (the smallest box, where boxes nest)
+	 *  shows its label even where the layout had no room for it. */
+	function onLabelHover(e: PointerEvent) {
+		if (e.pointerType !== 'mouse' || !viewer?.viewport || !container) return;
+		const item = getMainTiledImage();
+		if (!item) return;
+		const box = container.getBoundingClientRect();
+		const img = item.viewportToImageCoordinates(
+			viewer.viewport.viewerElementToViewportCoordinates(
+				new OpenSeadragon.Point(e.clientX - box.left, e.clientY - box.top)
+			)
+		);
+		let hit: ParsedAnnotation | null = null;
+		let hitArea = Infinity;
+		for (const p of parsedAnnotations) {
+			if (img.x < p.x0 || img.x > p.x1 || img.y < p.y0 || img.y > p.y1) continue;
+			const area = (p.x1 - p.x0) * (p.y1 - p.y0);
+			if (area < hitArea) {
+				hit = p;
+				hitArea = area;
+			}
+		}
+		setHoveredLabel(hit?.dbId ?? null);
+	}
+
+	function clearLabelHover() {
+		setHoveredLabel(null);
+	}
+
+	/** The count is a button: it lists the names that did not fit, as they
+	 *  stand now. Touch has no hover, so this is its way to the rest. */
+	function openHiddenLabels(list: Snippet<[{ close: () => void }]>) {
+		if (!hiddenChipEl) return;
+		track('hiddenLabels');
+		hiddenLabelMenu = [...hiddenLabelList].sort((a, b) => a.label.localeCompare(b.label));
+		toggleDropdownMenu(
+			[
+				{ type: 'header', label: 'Labels not shown here' },
+				{ type: 'custom', id: 'hidden-labels', render: list }
+			],
+			hiddenChipEl,
+			{ placement: 'above-left', testId: 'osd-hidden-labels-menu' }
+		);
+	}
+
+	/** Go to an annotation and show its label: close enough to see what it
+	 *  marks (the photo's own pixels, or the whole box with room around it if
+	 *  that is larger), never further out than the view already is. */
+	function focusAnnotation(id: string) {
+		const p = parsedAnnotations.find((a) => a.dbId === id);
+		const item = getMainTiledImage();
+		if (!p || !item || !viewer?.viewport || !container) return;
+		focusedLabelId = id;
+		const cx = (p.x0 + p.x1) / 2;
+		const cy = (p.y0 + p.y1) / 2;
+		const w = Math.max((p.x1 - p.x0) * 4, container.offsetWidth);
+		const h = Math.max((p.y1 - p.y0) * 3, container.offsetHeight);
+		const now = item.viewportToImageRectangle(viewer.viewport.getBounds());
+		if (now.width <= w || now.height <= h) {
+			viewer.viewport.panTo(item.imageToViewportCoordinates(cx, cy));
+		} else {
+			viewer.viewport.fitBoundsWithConstraints(item.imageToViewportRectangle(cx - w / 2, cy - h / 2, w, h));
+		}
+		scheduleDrawLabels();
+	}
+
+	function setHoveredLabel(id: string | null) {
+		if (id === hoveredLabelId) return;
+		hoveredLabelId = id;
+		scheduleDrawLabels();
 	}
 
 	let drawTerrainRaf = 0;
@@ -1280,11 +1808,31 @@
 
 	function drawTerrainNow() {
 		if (!terrainCanvas) return;
-		const ctx = terrainCanvas.getContext('2d');
+		const ctx = overlayContext(terrainCanvas);
 		if (!ctx) return;
-		const W = terrainCanvas.width;
-		const H = terrainCanvas.height;
+		const W = overlayW;
+		const H = overlayH;
 		ctx.clearRect(0, 0, W, H);
+		// the labels of both kinds come out of one layout; if this draw is
+		// the one that renewed it (the fog moved), the annotation canvas is
+		// stale too
+		ensureLabelLayout();
+		paintedTerrainSeq = layoutSeq;
+		if (paintedLabelSeq !== layoutSeq) scheduleDrawLabels();
+		// the long leaders of the labels out in the bands (rails): on this
+		// canvas, first, so that every slat of either kind lies over them —
+		// thin and dim, they cross the photo and should not pull at the eye
+		const railPills = annotationPills.filter((p) => p.rail);
+		if (railPills.length) {
+			ctx.strokeStyle = printMode ? 'rgba(0,0,0,0.5)' : 'rgba(255,255,255,0.45)';
+			ctx.lineWidth = Math.max(1, annotationScale * 0.75);
+			ctx.beginPath();
+			for (const p of railPills) {
+				ctx.moveTo(p.cx, p.cy);
+				ctx.lineTo(p.ox, p.oy);
+			}
+			ctx.stroke();
+		}
 		if (!$showTerrainOverlay || !terrainOverlay || !viewer?.viewport) return;
 		const item = getMainTiledImage();
 		if (!item) return;
@@ -1302,7 +1850,6 @@
 		// that cutoff (kept until the fog changes again). Stroked as separate
 		// runs so sky gaps break the line instead of being bridged by a chord.
 		const bakedFog = fogBounds(terrainOverlay).defaultKm;
-		const fogKm = terrainFogKm ?? bakedFog;
 		const useBaked = terrainFogKm === null || (bakedFog !== null && Math.abs(terrainFogKm - bakedFog) < 0.05);
 		let skyline = terrainOverlay.skyline;
 		if (!useBaked && terrainFogKm !== null) {
@@ -1338,46 +1885,18 @@
 		}
 
 		// peak labels: sky-anchored pills above their summits, laid out in
-		// screen space by the same layouter the bench and terrain viewer use;
-		// what a label CLAIMS decides its text (summit → name + OSM elevation,
-		// mass → name, direction → name, painted dim). Tap a pill for the
-		// evidence behind it.
+		// screen space by the same layouter the bench and terrain viewer use —
+		// here in one pass with the annotation labels (ensureLabelLayout, which
+		// filled terrainPills above); what a label CLAIMS decides its text
+		// (summit → name + OSM elevation, mass → name, direction → name,
+		// painted dim). Tap a pill for the evidence behind it.
 		// terrain labels honour the same "Label scale" slider as annotations:
-		// every length below is a base × the scale, and the layouter's slat
-		// pitch follows automatically (it is derived from the pill height), so
+		// every length is a base × the scale, and the layouter's slat pitch
+		// follows automatically (it is derived from the pill height), so
 		// bigger labels simply thin themselves out
 		const k = annotationScale;
 		ctx.font = `${TERRAIN_LABEL_FONT_PX * k}px system-ui, sans-serif`;
-		const inputs: {
-			label: string; cx: number; cy: number; pillW: number;
-			kind?: string; cls?: LabelClass; facts: OverlayLabel;
-		}[] = [];
-		const fogM = fogKm !== null ? fogKm * 1000 : Infinity;
-		for (const m of terrainOverlay.labels ?? []) {
-			// labels are baked out to the document's max range; the fog cuts them
-			if (m.distance_m > fogM) continue;
-			const pt = proj.projectAzimuth(m.azimuth_deg, m.elev_deg);
-			if (!pt) continue;
-			const cx = to.x(pt.x, pt.y);
-			const cy = to.y(pt.x, pt.y);
-			if (cx < 0 || cx > W || cy < 0 || cy > H) continue;
-			const label = labelText(m, { km: true });
-			inputs.push({
-				label,
-				cx,
-				cy,
-				pillW: Math.ceil(ctx.measureText(label).width) + TERRAIN_LABEL_PAD_PX * 2 * k,
-				kind: m.kind,
-				cls: m.class ?? 'mass',
-				facts: m
-			});
-		}
 		ctx.textBaseline = 'middle';
-		terrainPills = layoutSkyLabels(inputs, W, H, {
-			pillH: TERRAIN_LABEL_PILL_H * k,
-			leader: TERRAIN_LABEL_LEADER * k,
-			gap: TERRAIN_LABEL_GAP * k
-		});
 		paintSkyPills(ctx, terrainPills, printMode
 			? { scale: k, leaderWidth: PRINT_SKY_LEADER_WIDTH, palette: SKY_PILL_PALETTE_PRINT }
 			: { scale: k });
@@ -1554,14 +2073,14 @@
 		annotator = createOSDAnnotator(viewer, {
 			drawingEnabled: false,
 			// Detections are read-only overlays — never selectable
-			userSelectAction: (a: any) => isDetectionId(a?.id) ? UserSelectAction.NONE : UserSelectAction.SELECT,
+			userSelectAction: (a: any) => isDetectionId(a?.id) || pressOnLabel ? UserSelectAction.NONE : UserSelectAction.SELECT,
 			style: getAnnotatorStyle(),
 			drawingMode: 'drag'
 		});
 
 		// Direct store observer: catches geometry changes during drag (the
 		// updateAnnotation event only fires for body changes or on deselect).
-		// This keeps edge labels tracking the shape in real time.
+		// This keeps the labels tracking the shape in real time.
 		annotator.state.store.observe(({ changes }: any) => {
 			const updated = changes.updated;
 			if (!updated?.length) return;
@@ -1576,8 +2095,10 @@
 				const g = sel.geometry;
 				parsedAnnotations[idx] = {
 					...parsedAnnotations[idx],
-					imgCx: g.x + g.w / 2,
-					imgCy: g.y + g.h / 2,
+					x0: g.x,
+					y0: g.y,
+					x1: g.x + g.w,
+					y1: g.y + g.h,
 				};
 				changed = true;
 			}
@@ -1740,11 +2261,14 @@
 				viewSelectedGeometry = { x: g.x, y: g.y, w: g.w, h: g.h };
 				updateMenuAnchor();
 				openViewAnnotationMenu();
+				scheduleDrawLabels(); // its label shows while it is selected
 				console.log('[OSD] selectionChanged — view-selected dbId:', dbId);
 			} else if (selected.length === 0 && editingAnnotation) {
 				saveEditBody();
 			} else if (selected.length === 0) {
-				clearViewSelection();
+				// a tap on a label deselects whatever was selected; the menu
+				// that tap opens is the label's own and stays
+				clearViewSelection(pressOnLabel);
 			}
 		});
 
@@ -1759,16 +2283,13 @@
 		labelCanvas.dataset.testid = 'osd-label-canvas';
 		container.appendChild(labelCanvas);
 
-		// Layer order, bottom to top: annotation leaders (1) — terrain
-		// horizon, slat leaders and slats (2) — annotation pills (3). The
-		// pills are the user's own content and must stay readable over a
-		// horizon line that spans the whole frame; the leaders go under the
-		// slats so no line is drawn across a label of either kind.
-		labelLeaderCanvas = document.createElement('canvas');
-		labelLeaderCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:1';
-		labelLeaderCanvas.dataset.testid = 'osd-label-leader-canvas';
-		container.appendChild(labelLeaderCanvas);
-
+		// Layer order, bottom to top: terrain horizon, its slat leaders and
+		// slats (2) — annotation slats (3). The annotation labels are the
+		// user's own content and must stay readable over a horizon line that
+		// spans the whole frame. The two kinds of slat come out of ONE layout
+		// (ensureLabelLayout), so neither is drawn across the other; the only
+		// label that can cover a neighbour is the one a hover or a selection
+		// forces, and it is an annotation's, on the top layer.
 		terrainCanvas = document.createElement('canvas');
 		terrainCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2';
 		terrainCanvas.dataset.testid = 'osd-terrain-canvas';
@@ -1776,6 +2297,12 @@
 
 		resizeObserver = new ResizeObserver(syncOverlayCanvasSizes);
 		resizeObserver.observe(container);
+
+		// the label of the box under the mouse shows even where it lost its
+		// place (touch has no hover: there a tap on the box opens its menu)
+		container.addEventListener('pointermove', onLabelHover, { passive: true });
+		container.addEventListener('pointerleave', clearLabelHover);
+		container.addEventListener('pointerdown', onLabelPress, true);
 
 		viewer.addHandler('viewport-change', scheduleDrawLabels);
 		viewer.addHandler('update-viewport',  scheduleDrawLabels);
@@ -1807,17 +2334,25 @@
 		viewer.addHandler('canvas-click', (event: any) => {
 			if (!event.quick || annotationMode !== 'view') return;
 			const pt = event.position; // viewer-element coordinates
+			// the label called up from the list has been seen: a tap lets it go
+			if (focusedLabelId) {
+				focusedLabelId = null;
+				scheduleDrawLabels();
+			}
 
-			// Check if click hits an annotation label pill.
+			// Check if click hits an annotation label slat.
 			// Labels use pointer-events: none so touch events pass through to
-			// OSD for pinch-zoom; we handle label taps here via hit-testing.
-			for (const cmd of labelDrawCmds) {
-				if (pt.x >= cmd.tx && pt.x <= cmd.tx + cmd.pillW &&
-					pt.y >= cmd.ty && pt.y <= cmd.ty + cmd.pillH) {
-					event.preventDefaultAction = true;
-					handleCanvasLabelClick(cmd);
-					return;
-				}
+			// OSD for pinch-zoom; we handle label taps here via hit-testing
+			// (with the same touch slop as the terrain slats). A forced label
+			// is painted over its neighbours, so it is asked first.
+			const slop = 4 * annotationScale;
+			const hitPill =
+				hitSkyLabel(annotationPills.filter((p) => p.forced), pt.x, pt.y, slop) ??
+				hitSkyLabel(annotationPills, pt.x, pt.y, slop);
+			if (hitPill) {
+				event.preventDefaultAction = true;
+				handleCanvasLabelClick(hitPill);
+				return;
 			}
 
 			const itemCount = viewer.world.getItemCount();
@@ -1935,6 +2470,9 @@
 		}
 		window.visualViewport?.removeEventListener('resize', onViewportResize);
 		resizeObserver?.disconnect();
+		container?.removeEventListener('pointermove', onLabelHover);
+		container?.removeEventListener('pointerleave', clearLabelHover);
+		container?.removeEventListener('pointerdown', onLabelPress, true);
 		viewer?.removeHandler('viewport-change', scheduleDrawLabels);
 		viewer?.removeHandler('update-viewport',  scheduleDrawLabels);
 		viewer?.removeHandler('viewport-change', scheduleDrawTerrain);
@@ -1962,7 +2500,8 @@
 			: mode === 'view' ? UserSelectAction.SELECT
 			: UserSelectAction.NONE;
 		// Detections are read-only overlays — never selectable/editable
-		annotator.setUserSelectAction((a: any) => isDetectionId(a?.id) ? UserSelectAction.NONE : selectAction);
+		// … and neither is the box under a label, for a press on that label
+		annotator.setUserSelectAction((a: any) => isDetectionId(a?.id) || pressOnLabel ? UserSelectAction.NONE : selectAction);
 		if (mode !== 'edit') {
 			annotator.setSelected();
 			cancelEditBody();
@@ -2199,6 +2738,16 @@
 
 	function autofocus(node: HTMLElement) { node.focus(); (node as HTMLInputElement).select?.(); }
 
+	// Escape reaches the dropdown before it reaches handleKeydown (the menu
+	// listens on document, this component on window) and the menu closes
+	// itself — so by then there is no open menu left to see. Noted on the way
+	// down instead, so that the Escape which dismissed a label's menu does
+	// not go on to close the whole viewer.
+	let menuOpenAtKeydown = false;
+	function noteMenuAtKeydown() {
+		menuOpenAtKeydown = $dropdownMenuState.visible;
+	}
+
 	function handleKeydown(e: KeyboardEvent) {
 		// Don't handle shortcuts while typing in the edit panel input
 		const tag = (e.target as HTMLElement)?.tagName;
@@ -2225,6 +2774,10 @@
 			} else if (viewSelectedAnnotation) {
 				clearViewSelection();
 				annotator?.setSelected?.();
+			} else if (menuOpenAtKeydown) {
+				// a menu was up (a label's, opened from its slat): this Escape
+				// was for it, and it has already closed itself
+				closeDropdownMenu();
 			} else {
 				onClose();
 			}
@@ -2243,7 +2796,7 @@
 	}
 </script>
 
-<svelte:window on:keydown={handleKeydown} on:beforeprint={onBeforePrint} on:afterprint={onAfterPrint} />
+<svelte:window on:keydown|capture={noteMenuAtKeydown} on:keydown={handleKeydown} on:beforeprint={onBeforePrint} on:afterprint={onAfterPrint} />
 
 <div class="osd-overlay" class:print-mode={printMode} style:--print-ar={printAr} style:--label-scale={annotationScale} data-testid="osd-viewer-overlay">
 	{#if $showPhotoInfoWindow}
@@ -2291,7 +2844,7 @@
 		     this view), with the site's name under it. data-url carries the
 		     encoded link for tests. The hint strip is for the screen only —
 		     @media print drops it. -->
-		<div class="print-qr" data-testid="osd-print-qr" data-url={printShareUrl ?? ''}>
+		<div class="print-qr" bind:this={printQrEl} data-testid="osd-print-qr" data-url={printShareUrl ?? ''}>
 			<canvas bind:this={printQrCanvas} data-testid="osd-print-qr-canvas"></canvas>
 			<div class="print-qr-host" data-testid="osd-print-qr-host">{printShareHost || '…'}</div>
 		</div>
@@ -2313,14 +2866,14 @@
 
 	{#if !printMode}
 	<!-- Close button -->
-	<button class="close-btn" onclick={onClose} aria-label="Close zoom view" data-testid="osd-viewer-close">
+	<button class="close-btn" bind:this={closeBtnEl} onclick={onClose} aria-label="Close zoom view" data-testid="osd-viewer-close">
 		<svg width="24" height="24" viewBox="0 0 24 24" fill="none">
 			<path d="M18 6L6 18M6 6L18 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
 		</svg>
 	</button>
 
 	<!-- Toolbar -->
-	<div class="annotation-toolbar">
+	<div class="annotation-toolbar" bind:this={toolbarEl}>
 		<button
 			class="toolbar-btn toolbar-btn-menu"
 			class:active={displayMenuOpen}
@@ -2394,6 +2947,18 @@
 		{/if}
 	</div>
 	{/if}
+
+	{#snippet hiddenLabelsList({ close }: { close: () => void })}
+		<div class="hidden-labels-list" data-testid="osd-hidden-labels-list">
+			{#each hiddenLabelMenu as entry (entry.id)}
+				<button
+					class="hidden-labels-item"
+					onclick={() => { close(); focusAnnotation(entry.id); }}
+					data-testid="osd-hidden-label-{entry.id}"
+				>{entry.label}</button>
+			{/each}
+		</div>
+	{/snippet}
 
 	{#snippet fogSnippet()}
 		{@const fb = terrainOverlay ? fogBounds(terrainOverlay) : { defaultKm: null, maxKm: null }}
@@ -2491,17 +3056,19 @@
 		</div>
 	{/if}
 
-	<!-- Clickable label pill overlays -->
-	{#each labelDrawCmds as cmd (cmd.id ?? cmd.label)}
+	<!-- Clickable label slat overlays: invisible, focusable twins of the
+	     slats painted on the label canvas -->
+	{#each annotationPills as pill (pill.id)}
 		<button
 			class="label-click-target"
-			style:left="{cmd.tx}px"
-			style:top="{cmd.ty}px"
-			style:width="{cmd.pillW}px"
-			style:height="{cmd.pillH}px"
-			data-testid="label-click-{cmd.id}"
-			onclick={(e) => handleLabelClick(e, cmd)}
-			aria-label="Annotation: {cmd.label}"
+			style:left="{pill.ox}px"
+			style:top="{pill.oy - pill.pillH}px"
+			style:width="{pill.pillW}px"
+			style:height="{pill.pillH}px"
+			style:transform="rotate({(-pill.angle * 180) / Math.PI}deg)"
+			data-testid="label-click-{pill.id}"
+			onclick={(e) => handleLabelClick(e, pill)}
+			aria-label="Annotation: {pill.full ?? pill.label}"
 		></button>
 	{/each}
 
@@ -2536,12 +3103,23 @@
 	<div bind:this={container} class="osd-container"></div>
 
 	<!--
-		Bottom chrome: the photo title and, while the terrain overlay is on,
-		the data attribution — stacked in one measured strip so the annotation
-		label layouter can keep bottom-edge pills above it (drawLabelsNow reads
-		this element's offsetHeight and passes it as bottomInset).
+		Bottom chrome: how many annotation labels the current zoom has room
+		for (when not all of them), the photo title and, while the terrain
+		overlay is on, the data attribution — stacked in one strip.
 	-->
 	<div class="bottom-chrome" bind:this={bottomChromeEl}>
+		{#if hiddenLabelCount > 0 && annotationMode === 'view' && !printMode}
+			<button
+				class="labels-hidden-chip"
+				bind:this={hiddenChipEl}
+				onclick={() => openHiddenLabels(hiddenLabelsList)}
+				data-testid="osd-labels-hidden-count"
+				aria-haspopup="menu"
+				title="Labels are shown where they fit without covering each other. Zoom in, hover a box or click it to see the rest — or pick one from this list."
+			>
+				{visibleAnnotationCount - hiddenLabelCount} of {visibleAnnotationCount} labels shown · list the rest
+			</button>
+		{/if}
 		{#if annotationMode === 'view'}
 			<div class="filename-bar">{data.title || data.description || data.filename}</div>
 		{/if}
@@ -3118,12 +3696,62 @@
 		   for pinch-zoom.  Label clicks are handled via OSD's canvas-click
 		   hit-testing instead.  Keyboard focus still works for a11y. */
 		pointer-events: none;
+		/* the box is the slat before its turn: laid along the slat's axis
+		   from its origin (the box's bottom-left corner), rotated inline */
+		transform-origin: 0 100%;
 	}
 
-	/* One measured strip at the bottom holding the title and the terrain
-	   attribution; annotation labels are laid out above it (bottomInset), so
-	   nothing in here gets painted over. z-index above the label canvas (2)
-	   so leader lines running to bottom centroids pass under the text. */
+	/* "N of M labels shown": the labels that did not fit are a zoom away —
+	   say so, or a crowded photo reads as half-annotated */
+	.labels-hidden-chip {
+		background: rgba(0,0,0,0.45);
+		color: rgba(255,255,255,0.85);
+		padding: 2px 10px;
+		border-radius: 12px;
+		font-size: calc(11px * var(--label-scale, 1));
+		white-space: nowrap;
+		/* a button in a strip that lets taps through to the photo */
+		border: none;
+		font-family: inherit;
+		cursor: pointer;
+		pointer-events: auto;
+	}
+	.labels-hidden-chip:hover {
+		background: rgba(0,0,0,0.65);
+		color: #fff;
+	}
+
+	/* the names behind the count: one scrolling column in the dropdown */
+	.hidden-labels-list {
+		display: flex;
+		flex-direction: column;
+		max-height: min(50vh, 320px);
+		max-width: min(80vw, 320px);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.hidden-labels-item {
+		background: none;
+		border: none;
+		font: inherit;
+		font-size: 14px;
+		color: #111827;
+		text-align: left;
+		padding: 8px 14px;
+		cursor: pointer;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		flex-shrink: 0;
+	}
+	.hidden-labels-item:hover,
+	.hidden-labels-item:focus-visible {
+		background: #f3f4f6;
+	}
+
+	/* One strip at the bottom holding the label count, the title and the
+	   terrain attribution. z-index above the label canvas (3), so a slat
+	   rising from a box down here passes under the text. */
 	.bottom-chrome {
 		position: absolute;
 		left: 0;
@@ -3318,7 +3946,8 @@
 			-webkit-print-color-adjust: exact;
 		}
 
-		.print-hint {
+		.print-hint,
+		.labels-hidden-chip {
 			display: none;
 		}
 	}

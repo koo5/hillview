@@ -128,12 +128,13 @@ test.describe('Zoom view print view', () => {
       expect(Math.abs(c.width - box.width)).toBeLessThan(1.5);
       expect(Math.abs(c.height - box.height)).toBeLessThan(1.5);
     }
-    // ...at their frozen backing size
-    const backing = await page.locator('[data-testid="osd-label-canvas"]').evaluate(
-      (c: HTMLCanvasElement) => [c.width, c.height],
+    // ...at their frozen backing size: the screen box, in device pixels
+    // (capped at 3 per CSS pixel — see syncOverlayCanvasSizes)
+    const [backing, dpr] = await page.locator('[data-testid="osd-label-canvas"]').evaluate(
+      (c: HTMLCanvasElement) => [[c.width, c.height], Math.min(Math.max(window.devicePixelRatio || 1, 1), 3)] as const,
     );
-    expect(backing[0]).toBe(Math.round(screenBox.width));
-    expect(backing[1]).toBe(Math.round(screenBox.height));
+    expect(backing[0]).toBe(Math.round(Math.round(screenBox.width) * dpr));
+    expect(backing[1]).toBe(Math.round(Math.round(screenBox.height) * dpr));
 
     await page.emulateMedia({ media: 'screen' });
   });
