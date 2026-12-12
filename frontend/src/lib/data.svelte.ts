@@ -21,6 +21,9 @@ const doLog = false;
 
 // Draggable split store for gallery/map split percentage (0-100, percentage for photo panel)
 export let splitPercent = localStorageReadOnceSharedStore('splitPercent', 50);
+/** the split gives the map nothing: it stays loaded but out of the loop, following nothing until it is shown again
+ * (Map.svelte; the operator 12-10: leaflet left out of the loop at 100%) */
+export const mapHidden = derived(splitPercent, (p) => p >= 100);
 export type AppActivity = 'capture' | 'view' | 'lines' | 'terrain' | '3d' | 'search';
 
 export interface Line {

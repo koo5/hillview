@@ -61,6 +61,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 	import {gpsOrientationEnabled} from "$lib/gpsOrientation.svelte";
 	import {enableSourceForPhotoUid, sources, showPhotoInfoWindow, togglePhotoInfoWindow} from "$lib/data.svelte.js";
 	import { simplePhotoWorker } from '$lib/simplePhotoWorker';
+	import { worldMoving } from '$lib/worldViewState';
 	import { turn_to_photo_to, app, sourceLoadingStatus, powerSavingActive } from "$lib/data.svelte.js";
 	import { updateGpsLocation, setLocationTracking, setLocationError, gpsLocation, locationTracking, lastKnownGpsLocation, backgroundLocationTracking, setBackgroundLocationTracking } from "$lib/location.svelte.js";
 	import { enterBackgroundTracking } from '$lib/userMove';
@@ -81,7 +82,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 	import {pendingZoomView, pendingZoomViewError} from '$lib/zoomView.svelte';
 	import {http} from '$lib/http';
 	import {openExternalUrl} from "$lib/urlUtils";
-	import {lines, linesVisible} from "$lib/data.svelte.js";
+	import {lines, linesVisible, mapHidden} from "$lib/data.svelte.js";
 	import {bearingBetween, distanceBetween, destinationPoint} from "$lib/geo";
 	import InsetGradients from "$lib/components/InsetGradients.svelte";
 
@@ -762,7 +763,8 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 
 		//console.log(`spatialState: ${stringifyCircularJSON(spatial)}`);
 		// Check if map is fully initialized with container
-		if (!map || !map.getContainer() || !map._loaded || programmaticMove) return;
+		// hidden (mapHidden): Leaflet is not moved, nor read back, until the map is shown again
+		if (!map || !map.getContainer() || !map._loaded || programmaticMove || get(mapHidden)) return;
 
 		try {
 			const currentCenter = map.getCenter();
@@ -777,6 +779,23 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 			//console.log('🢄Map not ready for spatialState update:', e instanceof Error ? e.message : String(e));
 		}
 	});
+
+	/** shown again after the split hid it: Leaflet takes its new size, goes where the app is now, and the area it
+	 * shows (bounds, range) is read back once */
+	let wasHidden = false;
+	$: onMapHidden($mapHidden);
+	function onMapHidden(hidden: boolean) {
+		if (wasHidden && !hidden && map?._loaded) {
+			tick().then(() => {
+				if (!map?._loaded || get(mapHidden)) return;
+				map.invalidateSize({ animate: false });
+				const s = get(spatialState);
+				map.setView(new LatLng(s.center.lat, s.center.lng), s.zoom, { animate: false });
+				onMapStateChange('map shown');
+			});
+		}
+		wasHidden = hidden;
+	}
 
 	let seenFirstMoveEnd = false;
 
@@ -1786,7 +1805,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 	// Compute arrow endpoint by projecting the range circle edge along the
 	// current bearing onto the screen.  This accounts for Mercator distortion
 	// so the arrow always touches the circle regardless of direction.
-	$: {
+	$: if (!$mapHidden) {
 		const bearing = $bearingState.bearing;
 		const range = $spatialState.range;
 		// Use the map's live center during a drag — $spatialState.center only
@@ -1821,7 +1840,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		.filter(Boolean).join(' | ');
 
 	// Reactive updates for spatial changes (photos from worker include filtered placeholders)
-	$: if ($visiblePhotos && map && $app.activity !== 'terrain') {
+	$: if ($visiblePhotos && map && $app.activity !== 'terrain' && !$mapHidden) {
 		//console.log(`🢄Map: Reactive update triggered - updating markers with ${$visiblePhotos.length} total photos`);
 		updateOptimizedMarkers($visiblePhotos);
 	}
@@ -1851,7 +1870,7 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 	}
 
 	// Ultra-fast bearing color updates (no worker communication)
-	$: if ($bearingState && currentMarkers && currentMarkers.length > 0) {
+	$: if ($bearingState && currentMarkers && currentMarkers.length > 0 && !$mapHidden) {
 		if ($app.activity != 'capture')
 		{
 			optimizedMarkerSystem.scheduleColorUpdate($bearingState.bearing);
@@ -1864,7 +1883,8 @@ import { timelineActive, timelinePhotos, timelineCurrent, timelineRecenter, togg
 		void $overrideFilters; // track for reactivity
 		void $hunterMode; // track for reactivity
 		void currentMarkers; // re-apply after marker recreation
-		if (map && currentMarkers.length > 0) {
+		// the 3D view dragging the map along: graded once it rests (ea31), not at each of its steps
+		if (map && currentMarkers.length > 0 && !$worldMoving && !$mapHidden) {
 			optimizedMarkerSystem.updateGraying({
 				center: $spatialState.center,
 				range: $spatialState.range,

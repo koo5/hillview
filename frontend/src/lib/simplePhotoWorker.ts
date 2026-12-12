@@ -2,7 +2,8 @@
 This module manages the new.worker.ts
 */
 
-import {photosInArea, photosInRange, spatialState, picks, mapReady} from './mapState';
+import {photosInArea, photosInRange, spatialState, picks, mapReady, type SpatialState} from './mapState';
+import {worldMoving} from './worldViewState';
 import {sourceLoadingStatus, sources, maxPhotosInArea} from './data.svelte';
 import {filters, buildFiltersQueryParam} from './components/filters-modal/filtersStore';
 import {get} from 'svelte/store';
@@ -268,7 +269,7 @@ class SimplePhotoWorker {
         });
 
         // React to spatial changes - triggers area updates with hysteresis
-        spatialState.subscribe(async (spatial) => {
+        const onSpatial = async (spatial: SpatialState) => {
             if (!this.isInitialized) return;
             if (!get(mapReady)) return;
 
@@ -278,6 +279,9 @@ class SimplePhotoWorker {
                 this.lastBounds = null;
                 return;
             }
+
+            // The 3D view moving drags the map along: the area is asked for once it rests (worldMoving below)
+            if (get(worldMoving)) return;
 
             // Skip update if bounds haven't changed significantly (hysteresis)
 			// TODO: we could skip area load, but we can't skip range filter
@@ -294,6 +298,10 @@ class SimplePhotoWorker {
                 area: spatial.bounds,
                 range: spatial.range
             });
+        };
+        spatialState.subscribe(onSpatial);
+        worldMoving.subscribe((moving) => {
+            if (!moving) void onSpatial(get(spatialState));
         });
 
         // React to source config changes (filter out loading status changes)
