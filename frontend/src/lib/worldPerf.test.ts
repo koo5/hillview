@@ -3,7 +3,7 @@ import type { ScenePerf } from '$world/framePerf';
 import { PERF_INTERVAL_MS, PERF_PER_PAGE, perfData, perfReporter } from './worldPerf';
 
 const burst: ScenePerf = {
-	frames: 40, ms: 900, gapP50: 17, gapP95: 60, gapMax: 140, cpuP50: 5, cpuP95: 12, cpuMax: 30, longTasks: null,
+	frames: 40, ms: 900, gapP50: 17, gapP95: 60, gapMax: 140, cpuP50: 5, cpuP95: 12, cpuMax: 30, longTasks: null, namesP50: 2, namesP95: 4, namesChecks: 1, checkCpuP50: 9,
 	longTaskMs: null, calls: 300, triangles: 1_200_000, points: 2_000_000, layers: 'bare+ortho+names',
 	quality: 'move0.75+no-aa+names-at-rest+terrain3-coarser-moving+photo1+clear-buildings', dpr: 2,
 	viewport: '1600x900', width: 1600, height: 900, software: true, bench: null, settleMs: null, atlas: null, at: null
