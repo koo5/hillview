@@ -154,6 +154,7 @@ class TestPhotoArtifactRelativePath:
         f"opt/full/{OWNER}/{PHOTO}.webp",
         f"opt/320_crop/{OWNER}/{PHOTO}.webp",
         f"opt/640_llm/{OWNER}/{PHOTO}.webp",
+        f"opt/og/{OWNER}/{PHOTO}.webp",
         f"opt/imu/{OWNER}/{PHOTO}.json.gz",
         f"opt/dzi/{OWNER}/{PHOTO}.dzi",
         f"opt/dzi/{OWNER}/{PHOTO}_files/0/0_0.webp",

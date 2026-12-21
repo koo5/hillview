@@ -2,7 +2,7 @@ import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
 import { loginAsTestUser, logoutUser } from './helpers/testUsers';
 import { uploadPhoto, testPhotos } from './helpers/photoUpload';
-import { ensureSourceEnabled } from './helpers/sourceHelpers';
+import { ensureSourceEnabled, ensureToolbarsOpen } from './helpers/sourceHelpers';
 import { BACKEND_URL } from './helpers/adminAuth';
 
 // GPS location of the test photos
@@ -25,8 +25,9 @@ async function goToMapWithMarkers(page: any): Promise<void> {
 	await page.waitForTimeout(3000); // wait for photos to load on map
 }
 
-/** Ensure hunter mode toggle is in the desired state. */
+/** Ensure hunter mode toggle (inside the toolbars panel) is in the desired state. */
 async function ensureHunterMode(page: any, desired: boolean): Promise<void> {
+	await ensureToolbarsOpen(page, true);
 	const btn = page.locator('[data-testid="hunter-mode-toggle"]');
 	const isActive = await btn.evaluate((el: HTMLElement) => el.classList.contains('active'));
 	if (isActive !== desired) {
@@ -99,7 +100,7 @@ test.describe('Featured Photos', () => {
 		await expect(nonFeaturedCircle).not.toHaveClass(/grayed/);
 	});
 
-	test('clicking a grayed marker enables hunter mode', async ({ page, testUsers }) => {
+	test('clicking a grayed marker selects it without enabling hunter mode', async ({ page, testUsers }) => {
 		await loginAsTestUser(page, testUsers.passwords.test);
 		await goToMapWithMarkers(page);
 		await ensureHunterMode(page, false);
@@ -107,40 +108,45 @@ test.describe('Featured Photos', () => {
 		// Click the grayed (non-featured) marker
 		const nonFeaturedMarker = page.locator(`[data-photo-id="${photoId2}"]`);
 		await nonFeaturedMarker.click();
-		await page.waitForTimeout(500);
 
-		// hunterMode should now be active
-		const hunterToggle = page.locator('[data-testid="hunter-mode-toggle"]');
-		await expect(hunterToggle).toHaveClass(/active/);
-
-		// The clicked marker should no longer be grayed
+		// The clicked marker becomes the selected one and is no longer grayed…
 		const circle = page.locator(`[data-photo-id="${photoId2}"] .bearing-circle`);
+		await expect(circle).toHaveClass(/selected/, { timeout: T(10000) });
 		await expect(circle).not.toHaveClass(/grayed/);
-	});
 
-	test('URL with featured photo auto-sets hunterMode off', async ({ page, testUsers }) => {
-		await setFeatured(photoId1, true);
-		await loginAsTestUser(page, testUsers.passwords.test);
-
-		// Navigate via URL sharing a featured photo
-		const photoUrl = `/?lat=50.1153&lon=14.4938&zoom=18&bearing=0&photo=hillview-${photoId1}`;
-		await page.goto(photoUrl);
-
-		// Hunter mode should be off because the URL photo is featured
+		// …but a click never changes hunter mode
 		const hunterToggle = page.locator('[data-testid="hunter-mode-toggle"]');
-		await expect(hunterToggle).not.toHaveClass(/active/, { timeout: T(15000) });
+		await expect(hunterToggle).not.toHaveClass(/active/);
 	});
 
-	test('URL with non-featured photo auto-sets hunterMode on', async ({ page, testUsers }) => {
+	test('toolbars toggle does not change hunter mode', async ({ page, testUsers }) => {
+		await loginAsTestUser(page, testUsers.passwords.test);
+		await goToMapWithMarkers(page);
+		await ensureHunterMode(page, false);
+
+		const nonFeaturedCircle = page.locator(`[data-photo-id="${photoId2}"] .bearing-circle`);
+		await expect(nonFeaturedCircle).toHaveClass(/grayed/);
+		await ensureToolbarsOpen(page, false);
+		await expect(nonFeaturedCircle).toHaveClass(/grayed/);
+		await ensureToolbarsOpen(page, true);
+		await expect(nonFeaturedCircle).toHaveClass(/grayed/);
+	});
+
+	test('URL with non-featured photo selects it and leaves hunter mode off', async ({ page, testUsers }) => {
 		await loginAsTestUser(page, testUsers.passwords.test);
 
 		// Navigate via URL sharing a non-featured photo (photoId2 was never featured)
 		const photoUrl = `/?lat=50.1153&lon=14.4938&zoom=18&bearing=0&photo=hillview-${photoId2}`;
 		await page.goto(photoUrl);
 
-		// Hunter mode should be on because the URL photo is not featured
+		// The URL photo is the selected photo, so it is un-grayed without hunter mode
+		const circle = page.locator(`[data-photo-id="${photoId2}"] .bearing-circle`);
+		await expect(circle).toBeVisible({ timeout: T(15000) });
+		await expect(circle).not.toHaveClass(/grayed/);
+
+		await ensureToolbarsOpen(page, true);
 		const hunterToggle = page.locator('[data-testid="hunter-mode-toggle"]');
-		await expect(hunterToggle).toHaveClass(/active/, { timeout: T(15000) });
+		await expect(hunterToggle).not.toHaveClass(/active/);
 	});
 
 	test('unfeaturing all photos removes graying', async ({ page, testUsers }) => {

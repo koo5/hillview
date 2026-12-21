@@ -16,23 +16,31 @@ from lock_util import DEFAULT_API_URL  # tests/ is on sys.path (conftest / debug
 API_URL = os.getenv("API_URL", DEFAULT_API_URL)
 
 def clear_test_database():
-	"""Clear the database before running tests. Fails test on error."""
+	"""Clear the database before running tests. Aborts the WHOLE run on error, not
+	just this test: every test after a failed wipe runs against whatever the wipe
+	left behind and fails misleadingly.
+
+	No client timeout, on purpose: wiping a full database legitimately takes minutes,
+	and a client that gives up disconnects, which cancels the handler and rolls the
+	wipe back — so a retry starts from zero every time."""
 	print("Clearing database...")
+	# pytest.Exit subclasses Exception, so the try must cover only the request.
 	try:
 		response = requests.post(f"{API_URL}/debug/clear-database")
-		if response.status_code == 200:
-			details = response.json().get("details", {})
-			print(f"✓ Database cleared: {details}")
-			return response.json()
-		else:
-			print(f"⚠️  Database clear failed: {response.status_code} - {response.text}")
-			pytest.fail(f"clear-database failed: {response.status_code} - {response.text}")
 	except Exception as e:
 		print(f"❌ Failed to clear database: {e}")
-		pytest.fail(f"clear-database failed with exception: {e}")
+		pytest.exit(f"clear-database failed with exception: {e}")
+	if response.status_code == 200:
+		details = response.json().get("details", {})
+		print(f"✓ Database cleared: {details}")
+		return response.json()
+	print(f"⚠️  Database clear failed: {response.status_code} - {response.text}")
+	pytest.exit(f"clear-database failed: {response.status_code} - {response.text}")
 
 def recreate_test_users():
-	"""Recreate test users using the debug endpoint. Fails test on error."""
+	"""Recreate test users using the debug endpoint. Aborts the WHOLE run on error, as
+	clear_test_database does: without the test users every later test fails anyway,
+	misleadingly. No client timeout, for the same reason as there."""
 	print("Recreating test users using debug endpoint...")
 	try:
 		response = requests.post(f"{API_URL}/debug/recreate-test-users")
@@ -58,10 +66,12 @@ def recreate_test_users():
 		else:
 			print(f"⚠️  Test user reset failed: {response.status_code} - {response.text}")
 			print("Make sure DEBUG_ENDPOINTS=true and TEST_USERS=true")
-			pytest.fail(f"recreate-test-users failed: {response.status_code} - {response.text}")
+			pytest.exit(f"recreate-test-users failed: {response.status_code} - {response.text}")
+	except pytest.exit.Exception:  # Exit subclasses Exception: don't re-wrap it below
+		raise
 	except Exception as e:
 		print(f"❌ Failed to setup test users: {e}")
-		pytest.fail(f"recreate-test-users failed with exception: {e}")
+		pytest.exit(f"recreate-test-users failed with exception: {e}")
 
 def create_test_image(width: int = 100, height: int = 100, color: tuple = (255, 0, 0),
 					  lat: float = 50.0755, lon: float = 14.4378) -> bytes:

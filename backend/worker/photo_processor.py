@@ -237,6 +237,46 @@ class _timed:
 		self.done()
 
 
+# The share-card ('og') variant: Facebook's 1.91:1 large-card shape for EVERY
+# photo — the crop variants above only exist for images wider than their
+# aspect — encoded down to a byte budget, because WhatsApp drops a
+# link-preview image over 600 KB and is unreliable past ~300 KB (found
+# 2026-12-10: a 1200 px portrait at q97 is ~1 MB). Its own variant, not a
+# lower-quality 1200_crop: that one has other users (Panoramax STAC, the
+# flagged-photos list). The frontend's pickOgImage prefers it when present.
+OG_CARD_WIDTH, OG_CARD_HEIGHT = 1200, 630
+OG_CARD_MIN_WIDTH = 300  # WhatsApp's minimum; smaller sources get no card
+OG_CARD_TARGET_BYTES = 300_000
+OG_CARD_QUALITIES = (90, 82, 74, 66, 58, 50)  # first one under the budget wins
+
+
+def og_card_dimensions(width: int, height: int) -> Optional[Tuple[int, int]]:
+	"""The og card's size for a width x height source: 1200x630, scaled down
+	(never up) to fit a smaller source; None when that is under the minimum."""
+	if width <= 0 or height <= 0:
+		return None
+	s = min(1.0, width / OG_CARD_WIDTH, height / OG_CARD_HEIGHT)
+	w, h = int(OG_CARD_WIDTH * s), int(OG_CARD_HEIGHT * s)
+	if w < OG_CARD_MIN_WIDTH:
+		return None
+	return w, h
+
+
+def _save_webp_to_budget(rgb_array, output_path: str, method: int, budget: int,
+                         qualities=OG_CARD_QUALITIES, exif_source: Optional[str] = None) -> int:
+	"""Save at the first quality whose file — EXIF included, when exif_source
+	is given — fits *budget* bytes; the last quality if none does. Returns the
+	quality used. A 1200x630 card is ~0.75 MP, so even the worst case of six
+	encodes stays a fraction of a second each."""
+	for q in qualities:
+		_save_webp(rgb_array, output_path, q, method)
+		if exif_source is not None:
+			copy_exif_data(exif_source, output_path)
+		if os.path.getsize(output_path) <= budget:
+			return q
+	return q
+
+
 def _validate_input_path(filepath: str) -> str:
 	"""Validate an input image path for external-tool use: under /app (the
 	uploaded copy in the work dir), or under EXTERNAL_DATA_DIR (no-upload
@@ -1099,6 +1139,31 @@ class PhotoProcessor:
 					**await self._publish_webp(crop_file_path, crop_relative_path, photo_id_part, photo_id, client_signature, keep_pics_in_worker, artifact_version)
 				}
 
+		og_dims = og_card_dimensions(width, height)
+		if og_dims is not None:
+			og_w, og_h = og_dims
+			og_card = create_center_crop(src.for_center_crop(og_w, og_h), og_w, og_h)
+
+			user_id_part, photo_id_part = unique_id.split('/', 1)
+			user_id_part = validate_user_id(user_id_part)
+			og_dir = os.path.join(output_base, 'opt', 'og', user_id_part)
+			og_file_path = validate_file_path(os.path.join(og_dir, sanitize_filename(f"{photo_id_part}.webp")), output_base)
+			og_relative_path = os.path.relpath(og_file_path, output_base)
+			os.makedirs(pathlib.Path(og_file_path).parent, exist_ok=True)
+
+			webp_method = _fast_webp_method_for(og_w, og_h) if fast else NORMAL_WEBP_METHOD
+			og_quality = _save_webp_to_budget(cv2.cvtColor(og_card, cv2.COLOR_BGR2RGB), og_file_path, webp_method,
+			                                  OG_CARD_TARGET_BYTES, exif_source=None if fast else source_path)
+			logger.info(f"Created og for {unique_id}: {og_w}x{og_h} q{og_quality}, "
+			            f"{os.path.getsize(og_file_path)} bytes at {og_file_path}")
+
+			sizes_info['og'] = {
+				'path': og_relative_path,
+				'width': og_w,
+				'height': og_h,
+				**await self._publish_webp(og_file_path, og_relative_path, photo_id_part, photo_id, client_signature, keep_pics_in_worker, artifact_version)
+			}
+
 		t_crops.done()
 		logger.info(f"Created {len(sizes_info)} size variants for {unique_id}")
 
@@ -1426,12 +1491,17 @@ class PhotoProcessor:
 	async def _publish_webp(self, file_path, relative_path, photo_name, photo_id, client_signature, keep_pics_in_worker, version):
 		# Hash final encoded bytes, including EXIF, before publishing anywhere.
 		sha256 = file_sha256(file_path)
+		# ...and record how many there are: consumers that must stay under a
+		# byte budget pick by it — share cards above all (WhatsApp drops a
+		# link-preview image over 600 KB, unreliable past ~300 KB; see
+		# pickOgImage in the frontend). Rows made before this lack the field.
+		size_bytes = os.path.getsize(file_path)
 		name = artifact_stem(photo_name, sha256, version) + '.webp'
 		target = str(pathlib.Path(file_path).with_name(name))
 		os.replace(file_path, target)
 		relative = str(pathlib.Path(relative_path).with_name(name))
 		url = await self._get_size_url(target, relative, photo_id, client_signature, keep_pics_in_worker=keep_pics_in_worker)
-		return {'url': url, 'path': relative, 'sha256': sha256,
+		return {'url': url, 'path': relative, 'sha256': sha256, 'bytes': size_bytes,
 		        **({'artifact_version': version} if version is not None else {})}
 
 

@@ -18,6 +18,7 @@ def test_publication_hashes_final_bytes_and_accepts_optional_client_version(tmp_
     row = asyncio.run(processor._publish_webp(str(source), 'opt/640_llm/owner/photo.webp',
                                             'photo', 'photo', 'signature', False, 7))
     assert row['sha256'] == digest and row['artifact_version'] == 7
+    assert row['bytes'] == len(b'final encoded bytes including exif')
     assert row['url'].endswith(f'photo-v7-{digest}.webp')
     assert published == [(b'final encoded bytes including exif', row['path'])]
     source.write_bytes(b'final encoded bytes including exif')

@@ -147,8 +147,9 @@ for — expected when the workbench mirror has not synced since the apply
   reasonable manner, and Copernicus 6(b) requires the notice to accompany
   the data — not to persist on screen. Desktop keeps the always-visible
   line. The ⓘ is absolutely positioned in the strip's corner so it adds no
-  height while collapsed; expanding grows the strip, and the measured
-  `bottomInset` re-lays the annotation labels above it automatically.
+  height while collapsed; expanding grows the strip. (Annotation labels used
+  to be re-laid above it through a measured `bottomInset`; they are slats in
+  the photo now and do not care how tall the strip is.)
 * **The pick readout is DOM, not canvas**: the marker stays a canvas circle
   (it must track the viewport), but the coordinates are a link to the map
   next to a copy button — canvas text cannot be clicked, and a coordinate
@@ -669,6 +670,64 @@ out with the haze).
   painter (`shared/terrain/labelPills.ts`) now serves the pane, the bench
   and the zoom view — the pane no longer uses the zoomview annotation
   painter, and `minGapX` is an optional extra floor (default 0).
+* **Annotations are slats too (zoom view).** The annotation labels used to
+  sit along the screen edges with a leader each to its box; on a panorama
+  with many annotations the leaders covered the photo (measured on a
+  177-annotation panorama at 1600×900: 44 % of the photo under leaders and
+  pills, and only about a third of the pills fully on screen). They now go through the same
+  `layoutSkyLabels` call as the terrain labels (`ensureLabelLayout` in
+  `OpenSeadragonViewer.svelte`, helpers in `frontend/src/lib/zoomLabels.ts`),
+  each rising from the top of its box. Priority, first to last: named
+  annotations in farthest-first order (`spreadOrder`: whichever prefix fits
+  is spread over the photo, and the order does not depend on the view),
+  detections, terrain labels — minus those an annotation already names
+  nearby (`createNameIndex`) — and last the `?` placeholders. The layout
+  runs with `cull: false`, so what is labelled depends on the zoom alone and
+  panning never makes a name appear or vanish; only what is on screen is
+  painted. An annotation left without a label keeps its box: pointing at it
+  or selecting it shows the label (a "forced" pill, painted on top and not
+  part of the layout), and a count in the bottom chrome says how many names
+  are missing. The count is a button — touch has no hover — that lists
+  those names; picking one goes there (`focusAnnotation`: the photo's own
+  pixels, or the whole box if that is larger, never further out than the
+  view already is) and shows its label until the next tap. The `?` pills
+  are held back until every name in view has its
+  label — the one thing a pan can switch — and are not counted. A label
+  stays in view and out from under the toolbar and the close button: the
+  anchor slides down inside a tall box (`slatAnchor`), and a box too short
+  for that, a summit near the top of the frame, hangs its label below its
+  bottom-right corner on a longer leader (`drop`, a negative `leader`).
+  Inputs may carry their own `pillH` and `leader`, which is how two kinds of
+  slat share one layout. Both overlay canvases are laid out in CSS pixels
+  over a bitmap `devicePixelRatio` times larger (`overlayContext`, capped
+  at 3), so the pills are as sharp on a phone as the DOM text next to them.
+  **Zooming in only ever adds labels.** Placed greedily at every zoom, a
+  label can vanish on the way in: A hides B, C fits beside A; zoom in, B
+  clears A and appears, and now hides C. So each label shows from its own
+  scale on — the scale below which a label before it in the order covers it
+  (`labelMinScales`: a closed form, since anchors move apart linearly with
+  the scale while pills keep their size; worked out once per set of labels,
+  ~2 ms for 145). The layouter then only places what is due. Measured on a
+  177-annotation panorama over a ×800 zoom-in: greedy lost a label 18
+  times, this loses none, at the cost of 1–4 labels at a given zoom. Labels
+  the view has moved off their plain anchor (slid down a box, hung under
+  one) are outside that guarantee: they are placed after the others and may
+  move further down their box to find room.
+  **Rails.** A panorama fitted to a window is a strip of photo between two
+  empty bands. The names that found no room on the photo are offered the
+  bands (`placeRailLabels`): the same slat on a longer leader, starting on
+  the photo's top edge or a tier above it, or sitting under its bottom edge
+  — nearest band first, in priority order, clear of every placed slat, of
+  the toolbar and the title strip. Only the visitor's own names go there,
+  not `?`, detections or terrain labels. The long leaders are drawn dim on
+  the terrain canvas, under every slat. Rails come and go with the bands:
+  zoom in until the photo fills the height and those labels are hidden
+  again unless they have become due on the photo.
+  The admin graduation viewer (`OsdViewer.svelte`) draws the same slats for
+  the one or two rectangles an edit is about, through `layoutBoxLabels`: no
+  label is ever dropped there — one that would cover another hangs under its
+  own rectangle instead, and each pill is outlined in its rectangle's colour
+  (blue proposed, amber current).
 * The pane hands only the first 150 marks to the layouter; bench and zoom
   view hand all — same render, different names at the same zoom. Not yet
   reconciled.

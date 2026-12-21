@@ -16,10 +16,15 @@
 <svelte:head>
 	<title>{title}</title>
 	<meta name="description" content={description} />
+	<!-- Lets Google show a large image preview / result thumbnail; without it
+	     previews are capped small. Not an indexing directive. -->
+	<meta name="robots" content="max-image-preview:large" />
 
 	<meta property="og:title" content={title} />
 	<meta property="og:description" content={description} />
 	<meta property="og:type" content={ogType} />
+	<!-- The brand lives here, not in the title (see buildHeadTitle) -->
+	<meta property="og:site_name" content="Hillview" />
 	{#if resolvedOgUrl}
 		<meta property="og:url" content={resolvedOgUrl} />
 	{/if}

@@ -2,7 +2,7 @@ import { T } from './helpers/timeouts';
 import { test, expect } from './fixtures';
 import { loginAsTestUser } from './helpers/testUsers';
 import { uploadPhoto, testPhotos } from './helpers/photoUpload';
-import { ensureSourceEnabled } from './helpers/sourceHelpers';
+import { ensureSourceEnabled, ensureToolbarsOpen } from './helpers/sourceHelpers';
 
 // GPS location of the test photos (~50.1153, 14.4938)
 const TEST_PHOTO_LAT = 50.1153;
@@ -42,14 +42,9 @@ test.describe('Timeline walk', () => {
 		test.setTimeout(120_000);
 		await openMapWithFrontPhoto(page, testUsers.passwords.test);
 
-		// Force a known tourist start (selecting the front photo may already have
-		// enabled hunter) so the open→hunter, close→tourist round-trip is observable.
+		// Tourist mode: the walk must work without hunter mode and never touch it.
 		const hunterToggle = page.getByTestId('hunter-mode-toggle');
-		if ((await hunterToggle.getAttribute('class') ?? '').includes('active')) {
-			await hunterToggle.click();
-		}
 		await expect(hunterToggle).not.toHaveClass(/active/);
-		// The front photo stays selected in tourist mode (no featured photos here).
 		await expect(page.locator('.bearing-circle.selected')).toBeVisible({ timeout: T(10000) });
 
 		// 't' toggles the timeline open for the current front photo.
@@ -58,9 +53,9 @@ test.describe('Timeline walk', () => {
 		const panel = page.getByTestId('timeline-panel');
 		await expect(panel).toBeVisible({ timeout: T(15000) });
 
-		// Opening the walk takes over hunter mode — its photos are mostly
-		// non-featured, so they need it to stay navigable.
-		await expect(hunterToggle).toHaveClass(/active/);
+		// Opening the walk leaves hunter mode alone — its photos are navigable as
+		// the photo context (isInPhotoContext in mapState).
+		await expect(hunterToggle).not.toHaveClass(/active/);
 
 		// The list populates from the timeline endpoint with the uploaded photos.
 		const rows = page.getByTestId('timeline-row');
@@ -84,7 +79,7 @@ test.describe('Timeline walk', () => {
 		await page.keyboard.press('t');
 		await expect(panel).toBeHidden({ timeout: T(10000) });
 
-		// Closing restores the tourist mode we forced before opening.
+		// Still tourist mode after closing.
 		await expect(hunterToggle).not.toHaveClass(/active/);
 	});
 
@@ -189,20 +184,22 @@ test.describe('Timeline walk', () => {
 		expect(await rows.count()).toBeGreaterThanOrEqual(2);
 	});
 
-	test('leaving hunter mode closes the walk and stays in tourist', async ({ page, testUsers }) => {
+	test('toggling hunter mode leaves the walk open', async ({ page, testUsers }) => {
 		test.setTimeout(120_000);
 		await openMapWithFrontPhoto(page, testUsers.passwords.test);
+		await ensureToolbarsOpen(page, true);
 		const hunterToggle = page.getByTestId('hunter-mode-toggle');
 
 		await page.keyboard.press('t');
 		const panel = page.getByTestId('timeline-panel');
 		await expect(panel).toBeVisible({ timeout: T(15000) });
-		await expect(hunterToggle).toHaveClass(/active/);  // opening forced hunter on
+		await expect(hunterToggle).not.toHaveClass(/active/);  // opening doesn't touch hunter mode
 
-		// Hunter mode is an invariant of an open walk — turning it off exits the walk
-		// and honours the choice (we don't bounce back into hunter on close).
+		// Hunter mode and the walk are independent: on and off again, the walk stays.
 		await hunterToggle.click();
-		await expect(panel).toBeHidden({ timeout: T(10000) });
+		await expect(hunterToggle).toHaveClass(/active/);
+		await hunterToggle.click();
 		await expect(hunterToggle).not.toHaveClass(/active/);
+		await expect(panel).toBeVisible();
 	});
 });

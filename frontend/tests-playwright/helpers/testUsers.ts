@@ -2,6 +2,7 @@
  * Shared utilities for managing test users across Playwright tests
  */
 
+import { request } from '@playwright/test';
 import { T } from './timeouts';
 import { BACKEND_URL } from './adminAuth';
 
@@ -21,15 +22,33 @@ export interface TestUserSetupResult {
 }
 
 /**
+ * POST a debug wipe endpoint with NO client timeout. On a full database the wipe
+ * legitimately takes minutes, and a client that gives up disconnects, which makes the
+ * backend cancel the handler and roll the wipe back, so the next attempt starts from
+ * zero. Node's fetch can't do this: undici aborts after 5 min without response
+ * headers, and only its own Agent (a separate package) lifts that. Playwright's
+ * request context takes `timeout: 0`. A call made inside a test is still bounded by
+ * the per-test timeout. That's fine because globalSetup does the big wipe, outside
+ * any test.
+ */
+async function postWithoutTimeout(url: string) {
+  const ctx = await request.newContext();
+  try {
+    const response = await ctx.post(url, { timeout: 0 });
+    return { ok: response.ok(), status: response.status(), statusText: response.statusText(), text: await response.text() };
+  } finally {
+    await ctx.dispose();
+  }
+}
+
+/**
  * Clear the entire database - use with caution!
  */
 export async function clearDatabase(): Promise<void> {
-  const response = await fetch(`${BACKEND_URL}/api/debug/clear-database`, {
-    method: 'POST'
-  });
+  const response = await postWithoutTimeout(`${BACKEND_URL}/api/debug/clear-database`);
 
   if (!response.ok) {
-    throw new Error(`Failed to clear database: ${response.status} ${response.statusText}`);
+    throw new Error(`Failed to clear database: ${response.status} ${response.statusText} ${response.text}`);
   }
 }
 
@@ -38,15 +57,13 @@ export async function clearDatabase(): Promise<void> {
  * Should be called after clearDatabase() for clean state
  */
 export async function recreateTestUsers(): Promise<TestUserSetupResult> {
-  const response = await fetch(`${BACKEND_URL}/api/debug/recreate-test-users`, {
-    method: 'POST'
-  });
+  const response = await postWithoutTimeout(`${BACKEND_URL}/api/debug/recreate-test-users`);
 
   if (!response.ok) {
-    throw new Error(`Failed to create test users: ${response.status} ${response.statusText}`);
+    throw new Error(`Failed to create test users: ${response.status} ${response.statusText} ${response.text}`);
   }
 
-  const result = await response.json();
+  const result = JSON.parse(response.text);
 
   if (result.detail) {
     // Handle error responses

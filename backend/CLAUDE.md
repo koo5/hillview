@@ -65,7 +65,10 @@ dev database with whatever else is in it, so a test that asserts on global
 state clears the database itself (`clear_test_database` in `tests/utils/test_utils.py`).
 
 HTTPX helpers and the shared API client use the 60-second functional-request
-default in `tests/utils/timeouts.py`. Explicit request overrides and the polling
+default in `tests/utils/timeouts.py`, except the two debug wipes
+(`clear-database`, `recreate-test-users`), which wait indefinitely: a client that
+gives up cancels the wipe and rolls it back. A failed wipe ends the whole run
+(`pytest.exit`), not just the test. Explicit request overrides and the polling
 client's short per-attempt timeout remain separate from its overall processing
 deadline.
 
@@ -107,6 +110,21 @@ curl -H "Authorization: Bearer <jwt_token>" http://localhost:8055/api/photos
 ```bash
 docker exec -it hillview_postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
+
+### Resetting the dev database
+
+To get back to an empty database, e.g. after loading a prod dump and before
+running the tests:
+
+```bash
+../scripts/reset_dev_db.py     # shows what is in it and asks; --yes skips the question
+```
+
+It drops the database and lets the api's prestart migrate a new one, then
+restarts whatever else uses it. `clear-database` deletes row by row and is the
+slow way on a full database. Why the database and not the postgres volume (the
+cluster also holds `umami`), and what does and does not survive (roles, the
+Panoramax grants, the extra PostGIS extensions): see the script's docstring.
 
 ### Migrations
 

@@ -60,3 +60,7 @@ export const pendingZoomViewError = writable<string | null>(null);
 
 /** Reactive viewport bounds emitted by OSD viewer for URL sync. */
 export const zoomViewportBounds = writable<ZoomViewInitialBounds | null>(null);
+/** Uid of a photo the map asked to open in the zoom view: a click on the marker of the
+ *  photo that is already in front and already under the map centre (handleMarkerClick
+ *  in Map.svelte). The front Photo consumes it. */
+export const zoomViewRequestUid = writable<string | null>(null);

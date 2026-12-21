@@ -123,6 +123,15 @@ def photo_artifacts(photo) -> Dict[str, Any]:
 	}
 
 
+def photo_artifact_columns() -> list:
+	"""The columns `photo_artifacts` reads. A bulk delete selects just these and passes
+	the Rows to `photo_artifacts`, instead of loading whole Photo objects: building
+	tens of thousands of them (exif_data, analysis, geometry, ...) is minutes of CPU
+	on the event loop, all of it with the read transaction open."""
+	from common.models import Photo
+	return [Photo.sizes] + [getattr(Photo, c) for c in _PHOTO_ARTIFACT_URL_COLUMNS]
+
+
 def _delete_photo_artifacts_sync(artifacts: Dict[str, Any]) -> bool:
 	"""Delete one photo's files: its size variants, and its standalone URLs."""
 	success = _delete_photo_sizes_sync(artifacts.get('sizes'))

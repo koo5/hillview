@@ -1,5 +1,14 @@
 # SEO: place/area aggregation pages
 
+**PARKED 2026-12-10.** The value of a place page is one strong page per area
+*with real content*; the public corpus is ~120 curated photos and a few dozen
+panoramas, so most areas would get a page of one or two photos — the thin,
+mass-generated pages this doc itself warns against. Its two jobs are covered
+for now: `/bestof` is the index of views, and the "Best photos around" strip
+on every photo page links neighbouring views to each other. Revisit when
+several areas each hold many annotated views. The place DATA below is live and
+used regardless (generated titles, JSON-LD `locationCreated`).
+
 ## Context
 
 Hillview has ~27.5k public photos but only ~70 carry any title/description/
@@ -35,8 +44,9 @@ thin "Prosek" frames.
 
 Reverse-geocoded and **stored** on every photo via `scripts/backfill_places.py`
 (a DB backfill, NOT a pipeline step — most photos never go through the pipeline).
-Done for the Czech corpus against a self-hosted Nominatim; the ~766 non-CZ
-(Spain/Austria) are left placeless until a global geocoder pass.
+Done for the Czech corpus against a self-hosted Nominatim; photos outside its
+extract are geocoded by the `places-global` service (docker-compose.yml), the
+same backfill against a global instance.
 
 Columns on `photos` (migrations 019 + 020), all re-derivable from a stored raw
 `geocode` JSONB with `--rederive` (no re-geocoding):
@@ -64,10 +74,8 @@ buckets and no `/place/praha` hub. As built on the real data:
 - Admin labels are stripped (`_clean_admin`: "SO POÚ Říčany" → "Říčany",
   "SO Praha 6" → "Praha 6"), so names are clean for both levels.
 
-Remaining foundation work: geocode **new photos on ingest** (DB-side, e.g. the
-authorize-upload / processed path); a `--retry-no-place` pass with a **global**
-geocoder for the 766 non-CZ; apply to **prod** (migrations 019+020 + run the
-script against prod).
+The `places` / `places-global` compose services keep it current: new photos
+are picked up on their next hourly pass (no geocoding at upload time).
 
 ## The page
 
@@ -83,25 +91,26 @@ script against prod).
 - **Sitemap:** add the place-page URLs (they're strong, indexable) — slots into
   the existing sitemap index alongside the curated photo URLs.
 
-## Related, smaller: contentLocation.name enrichment
+## Related, smaller: the place in the photo JSON-LD
 
-Independent of the place pages, the **photo** JSON-LD can carry the resolved
-place name (today `contentLocation` is just `geo` coordinates). schema.org
-`ImageObject.contentLocation` is a `Place`, which takes `name` (and optional
-`address`):
+Independent of the place pages, the **photo** JSON-LD carries the resolved
+place name — as **`locationCreated`**, the area the camera stood in:
 
 ```json
-"contentLocation": {
+"locationCreated": {
   "@type": "Place",
   "name": "Prosek, Praha",
   "geo": { "@type": "GeoCoordinates", "latitude": 50.117, "longitude": 14.488 }
 }
 ```
 
-Strengthens Google's place understanding of the (panorama) pages we do index,
-without putting the place name in the title. **Already wired** (`place_name` on
-the public serializer → `contentLocation.name` in `buildPhotoImageJsonLd`); live
-once those rows have a place and the frontend is rebuilt.
+Corrected 2026-12-09: this was first wired as `contentLocation`, which
+schema.org defines as the place *depicted* — so the Dívčí hrady panorama
+claimed to show Dívčí hrady, when it shows Prague from there.
+`contentLocation` now lists the annotated landmarks that carry a position
+(`annotationPlaces` → `buildPhotoImageJsonLd`). Strengthens place
+understanding of the pages we do index, without putting the place name in the
+title (it is in generated titles only as "View from / Photo in <place>").
 
 ## Decisions — resolved / still open
 
@@ -115,5 +124,5 @@ Still open (page-build time):
 - **Threshold for which areas earn a page** — e.g. ≥N photos, or ≥1 curated
   photo. With 57 hubs / 312 leaves, most leaves are small; likely build hub
   pages for all and leaf pages only above a threshold.
-- Czech vs bilingual place names (project currently mono-cs for SEO).
-- The 766 non-CZ photos (global-geocoder pass) before their place pages exist.
+- Place-name language ("Praha" vs "Prague") — part of the parked
+  multilinguality question in `seo-search-presentation.md`.

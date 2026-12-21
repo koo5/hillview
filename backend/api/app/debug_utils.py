@@ -65,6 +65,15 @@ async def clear_system_tables(db: AsyncSession) -> Dict[str, int]:
 
 
 async def cleanup_upload_directories() -> Dict[str, int]:
+    """Run `_cleanup_upload_directories_sync` in a worker thread. On the event loop, a
+    big pics/ tree (DZI pyramids are thousands of tiles each) freezes the whole API for
+    as long as the walk and the rmtree take — and any other request that was mid-
+    transaction sits idle until the idle-in-transaction guardrail kills it."""
+    import anyio
+    return await anyio.to_thread.run_sync(_cleanup_upload_directories_sync)
+
+
+def _cleanup_upload_directories_sync() -> Dict[str, int]:
     """Clean up all files in upload directories.
 
     This function removes all user-uploaded files and directories, including:

@@ -171,3 +171,25 @@
   top: 0;
   left: 2px;
 }
+
+/* Feedback ring at a clicked marker (pulseMarkerClick in Map.svelte) */
+.marker-click-pulse-ring {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  animation: markerClickPulse 0.6s ease-out forwards;
+}
+
+@keyframes markerClickPulse {
+  0% { transform: scale(0.6); opacity: 1; }
+  100% { transform: scale(2.6); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marker-click-pulse-ring { animation-duration: 0.01s; }
+}

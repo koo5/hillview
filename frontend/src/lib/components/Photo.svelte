@@ -8,7 +8,7 @@
 	import {myGoto} from '$lib/navigation.svelte.js';
 	import {getGalleryImage} from '$lib/galleryImage';
 	import {simplePhotoWorker} from '$lib/simplePhotoWorker';
-	import {zoomViewData, pendingZoomView} from '$lib/zoomView.svelte.js';
+	import {zoomViewData, pendingZoomView, zoomViewRequestUid} from '$lib/zoomView.svelte.js';
 	import {singleTap} from '$lib/actions/singleTap';
 	import {panZoom} from '$lib/actions/panZoom';
 	const doLog = false;
@@ -380,6 +380,12 @@
 	$: if (annotations && displayedUrl && annotationCanvas && imgElement) {
 		// Use tick to ensure img has rendered at its new size
 		drawAnnotations();
+	}
+
+	// The map asks for the front photo to open large (a click on its marker when nothing else would change)
+	$: if (className === 'front' && photo && $zoomViewRequestUid === photo.uid) {
+		zoomViewRequestUid.set(null);
+		openZoomView(photo);
 	}
 
 	function openZoomView(photo: PhotoData) {

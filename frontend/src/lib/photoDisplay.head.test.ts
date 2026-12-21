@@ -5,6 +5,9 @@ import {
 	buildHeadDescription,
 	buildAnnotationSummary,
 	titleUsesPlace,
+	headTitleUsesPlace,
+	compassPoint,
+	annotationPlaces,
 	firstAnnotationText,
 	annotationKeywords,
 	dedupeCaseInsensitive,
@@ -61,21 +64,43 @@ describe('displayTitle', () => {
 
 	// An untitled photo takes its public title from the annotations, so a leading
 	// coordinate segment must not become the <h1>/og:title.
-	it('prefers the reverse-geocoded place over a camera filename', () => {
+	it('prefers the reverse-geocoded place over a camera filename, as "Photo in"', () => {
 		// On /bestof this string is also the anchor text of the link to the photo's
-		// page, so a filename there was describing that page as "036A8750.webp"
-		expect(displayTitle(photo({ place_name: 'Sedlec, Kutná Hora', original_filename: '036A8750.webp' })))
-			.toBe('Sedlec, Kutná Hora');
-		// a landmark and a place answer different questions, so they are joined
-		expect(
-			displayTitle(photo({ place_name: 'Sedlec, Kutná Hora', original_filename: 'x.jpg' }), [ann('Chrám svaté Barbory')])
-		).toBe('Chrám svaté Barbory — Sedlec, Kutná Hora');
-		// author-written text is a caption already and gets no place suffix
+		// page, so a filename there was describing that page as "036A8750.webp".
+		// The place is where the camera stood, so a bare place name claimed the
+		// frame was OF it (a random path shot outranked the Dívčí hrady panorama).
+		expect(displayTitle(photo({ place_name: 'Dívčí hrady, Praha', original_filename: '036A8750.webp' })))
+			.toBe('Photo in Dívčí hrady, Praha');
+		// author-written text is a caption already and gets no place
 		expect(
 			displayTitle(photo({ title: 'Havířská Bouda -> jih', place_name: 'Sedlec, Kutná Hora', original_filename: 'x.jpg' }))
 		).toBe('Havířská Bouda -> jih');
 		// and the filename remains the last resort before 'Photo'
 		expect(displayTitle(photo({ original_filename: 'x.jpg' }))).toBe('x.jpg');
+	});
+
+	it('a lone label proves nothing: still "Photo in", and the label stays out of the title', () => {
+		// real single labels: the moon, a cat — or a landmark kilometres away
+		expect(displayTitle(photo({ place_name: 'Radonice, Praha' }), [ann('měsíc')])).toBe('Photo in Radonice, Praha');
+		expect(displayTitle(photo({ place_name: 'Sedlec, Kutná Hora' }), [ann('Chrám svaté Barbory')]))
+			.toBe('Photo in Sedlec, Kutná Hora');
+	});
+
+	it('calls a photo with 2+ distinct labels a view from the place', () => {
+		// was "Teplarna malesice — Zlíchov, Praha": the first of 26 labels headlining a view
+		expect(
+			displayTitle(photo({ place_name: 'Zlíchov, Praha' }), [ann('Teplarna malesice'), ann('ZEVO'), ann('Strojimport')])
+		).toBe('View from Zlíchov, Praha');
+	});
+
+	it('counts distinct labels: duplicates, placeholders and coordinate-only bodies do not make a view', () => {
+		const place = { place_name: 'Zlíchov, Praha' };
+		expect(displayTitle(photo(place), [ann('Kupa'), ann('kupa')])).toBe('Photo in Zlíchov, Praha');
+		expect(displayTitle(photo(place), [ann('Kupa'), ann('?'), ann('50.0387917N, 14.4259614E')]))
+			.toBe('Photo in Zlíchov, Praha');
+		// aliases in one annotation are one label
+		expect(displayTitle(photo(place), [ann('Kupa|Kupa Kbely|https://x.cz')])).toBe('Photo in Zlíchov, Praha');
+		expect(displayTitle(photo(place), [ann('Kupa'), ann('Rhea')])).toBe('View from Zlíchov, Praha');
 	});
 
 	it('skips a bare coordinate segment when borrowing a title from annotations', () => {
@@ -92,9 +117,36 @@ describe('displayTitle', () => {
 });
 
 describe('buildHeadTitle', () => {
-	it('promotes an annotation into the head title and suffixes the site name', () => {
-		expect(buildHeadTitle(photo({ original_filename: 'x.jpg' }), [ann('Prosek Point')]))
-			.toBe('Prosek Point - Hillview');
+	it('is the display title for untitled photos, with no site-name suffix', () => {
+		expect(buildHeadTitle(photo({ original_filename: 'x.jpg' }), [ann('Prosek Point')])).toBe('Prosek Point');
+		expect(buildHeadTitle(photo({ place_name: 'Dívčí hrady, Praha' }))).toBe('Photo in Dívčí hrady, Praha');
+		// a description-only photo keeps its description as the whole title
+		expect(buildHeadTitle(photo({ description: 'Panorama Prahy z Havránky.', place_name: 'Troja, Praha' })))
+			.toBe('Panorama Prahy z Havránky.');
+	});
+
+	it('widens an author title to the place name when the place extends it', () => {
+		expect(buildHeadTitle(photo({ title: 'Dívčí hrady', place_name: 'Dívčí hrady, Praha' }))).toBe('Dívčí hrady, Praha');
+		// case-insensitive, but only at a ", " boundary
+		expect(buildHeadTitle(photo({ title: 'dívčí hrady', place_name: 'Dívčí hrady, Praha' }))).toBe('Dívčí hrady, Praha');
+		expect(buildHeadTitle(photo({ title: 'Praha', place_name: 'Praha 4, Praha' }))).toBe('Praha');
+		// a place naming something else is not guessed into the title
+		expect(buildHeadTitle(photo({ title: 'Chrám sv. Barbory', place_name: 'Sedlec, Kutná Hora' }))).toBe('Chrám sv. Barbory');
+	});
+
+	it('adds a short description as a subtitle, within the budget', () => {
+		expect(
+			buildHeadTitle(photo({ title: 'Dívčí hrady', description: 'pohled na Prahu', place_name: 'Dívčí hrady, Praha' }))
+		).toBe('Dívčí hrady, Praha – pohled na Prahu');
+		const long = 'Výhled na celé Polabí od Bezdězu po Sněžku za ideální dohlednosti';
+		expect(buildHeadTitle(photo({ title: 'Kozí hřbety', description: long }))).toBe('Kozí hřbety');
+		// a sentence's full stop is dropped, an ellipsis kept
+		expect(buildHeadTitle(photo({ title: 'Vyšehrad -> sever', description: 'Panorama z Vyšehradu směrem na sever.' })))
+			.toBe('Vyšehrad -> sever – Panorama z Vyšehradu směrem na sever');
+		expect(buildHeadTitle(photo({ title: 'Havířská Bouda', description: 'Pohled na Kutnou Horu, Čáslav, ...' })))
+			.toBe('Havířská Bouda – Pohled na Kutnou Horu, Čáslav, ...');
+		// a description that repeats the title adds nothing
+		expect(buildHeadTitle(photo({ title: 'Havránka', description: 'Havránka' }))).toBe('Havránka');
 	});
 });
 
@@ -119,9 +171,17 @@ describe('buildHeadDescription', () => {
 		expect(buildHeadDescription(photo({ description: long }), [ann('Petřín')])).toBe(long);
 	});
 
-	it('falls back to the place name before coordinates', () => {
+	it('describes a photo with nothing but a place by when and which way, not by repeating the title', () => {
 		expect(buildHeadDescription(photo({ place_name: 'Říčany', latitude: 49.9844, longitude: 14.6662 })))
-			.toBe('Říčany');
+			.toBe('Photo taken in Říčany.');
+		expect(
+			buildHeadDescription(
+				photo({ place_name: 'Dívčí hrady, Praha', captured_at: '2026-03-22T17:04:52Z', bearing: 47 } as Partial<PublicPhoto>)
+			)
+		).toBe('Photo taken in Dívčí hrady, Praha on 2026-03-22, facing NE.');
+		// the UTC date off the stamp, never the viewer's zone (server and client must agree)
+		expect(buildHeadDescription(photo({ place_name: 'Praha', captured_at: '2026-03-22T23:30:00Z' } as Partial<PublicPhoto>)))
+			.toBe('Photo taken in Praha on 2026-03-22.');
 	});
 
 	it('joins place name and annotation summary when there is no description', () => {
@@ -130,7 +190,11 @@ describe('buildHeadDescription', () => {
 				ann('Chrám svaté Barbory|https://cs.wikipedia.org/wiki/X'),
 				ann('Kaufland')
 			])
-		).toBe('Kaňk, Kutná Hora — Chrám svaté Barbory, Kaufland');
+		).toBe('Kaňk, Kutná Hora — 2 labeled landmarks: Chrám svaté Barbory, Kaufland');
+	});
+
+	it('does not frame a lone label as landmarks', () => {
+		expect(buildHeadDescription(photo({ place_name: 'Radonice, Praha' }), [ann('měsíc')])).toBe('Radonice, Praha — měsíc');
 	});
 
 	it('uses the annotation summary alone when there is no place name', () => {
@@ -157,10 +221,11 @@ describe('titleUsesPlace', () => {
 		expect(titleUsesPlace(photo({ place_name: place, description: 'Pohled na Kutnou Horu' }))).toBe(false);
 	});
 
-	it('stays true when the place is joined to a landmark', () => {
+	it('stays true for generated "View from" titles', () => {
 		expect(
 			titleUsesPlace(photo({ place_name: 'Sedlec, Kutná Hora', original_filename: 'x.jpg' }), [
-				ann('Chrám svaté Barbory')
+				ann('Chrám svaté Barbory'),
+				ann('Kaufland')
 			])
 		).toBe(true);
 	});
@@ -171,7 +236,61 @@ describe('titleUsesPlace', () => {
 	});
 });
 
+describe('headTitleUsesPlace', () => {
+	it('is true only when the head title was widened to the place name', () => {
+		expect(headTitleUsesPlace(photo({ title: 'Dívčí hrady', place_name: 'Dívčí hrady, Praha' }))).toBe(true);
+		expect(headTitleUsesPlace(photo({ title: 'Chrám sv. Barbory', place_name: 'Sedlec, Kutná Hora' }))).toBe(false);
+		expect(headTitleUsesPlace(photo({ place_name: 'Sedlec, Kutná Hora' }))).toBe(false);
+	});
+});
+
+describe('compassPoint', () => {
+	it('names 16 points, so nearby bearings stay distinguishable', () => {
+		expect(compassPoint(0)).toBe('N');
+		expect(compassPoint(47)).toBe('NE');
+		expect(compassPoint(145)).toBe('SE');
+		expect(compassPoint(156)).toBe('SSE');
+		expect(compassPoint(359)).toBe('N');
+		expect(compassPoint(-90)).toBe('W');
+		expect(compassPoint(null)).toBe('');
+	});
+});
+
+describe('annotationPlaces', () => {
+	it('takes the landmarks that carry a position, wherever the pair sits', () => {
+		expect(
+			annotationPlaces([
+				ann('Kostel svatého Štěpána (Malín) 49.966892, 15.305111'),
+				ann('Izomat|49.9561603N, 15.2874025E'),
+				ann('Petřín'),
+				ann('https://cs.wikipedia.org/wiki/X|Kupa'),
+				ann('50.1, 14.4')
+			])
+		).toEqual([
+			{ name: 'Kostel svatého Štěpána (Malín)', latitude: 49.966892, longitude: 15.305111 },
+			{ name: 'Izomat', latitude: 49.9561603, longitude: 15.2874025 }
+		]);
+	});
+
+	it('dedupes by name', () => {
+		expect(annotationPlaces([ann('Izomat|49.9561603N, 15.2874025E'), ann('izomat|49.9562000N, 15.2875000E')])).toHaveLength(1);
+	});
+});
+
 describe('buildAnnotationSummary', () => {
+	it('counted: says what the list is, and ends in an ellipsis instead of +N', () => {
+		const anns = [ann('Petřín'), ann('Vyšehrad'), ann('Žižkov'), ann('Ládví')];
+		expect(buildAnnotationSummary(anns, 150, { counted: true })).toBe('4 labeled landmarks: Petřín, Vyšehrad, Žižkov, Ládví');
+		// the prefix ("4 labeled landmarks: " = 21) comes out of the budget
+		expect(buildAnnotationSummary(anns, 21 + 18, { counted: true })).toBe('4 labeled landmarks: Petřín, Vyšehrad, …');
+		// uncounted (the /bestof cards) is unchanged
+		expect(buildAnnotationSummary(anns, 18)).toBe('Petřín, Vyšehrad +2');
+	});
+
+	it('counted: a single label stays a bare label', () => {
+		expect(buildAnnotationSummary([ann('Petřín')], 150, { counted: true })).toBe('Petřín');
+	});
+
 	it('leads with labels whose annotation carries a reference link', () => {
 		expect(
 			buildAnnotationSummary([

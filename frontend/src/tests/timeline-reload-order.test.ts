@@ -18,8 +18,6 @@ vi.mock('$lib/mapState', async () => {
         photoInFront: writable(null),
         bearingState: writable({ photoUid: null, source: null }),
         timelinePinned: writable(new Set()),
-        hunterMode: writable(true),
-        setHunterMode: vi.fn(),
     };
 });
 vi.mock('$lib/components/filters-modal/filtersStore', async () => {

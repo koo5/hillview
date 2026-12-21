@@ -2,7 +2,7 @@ import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { backendInternalUrl } from '$lib/config.server';
 import { parsePhotoUidParts } from '$lib/urlUtilsServer';
-import type { PublicPhoto, PhotoAnnotation, PhotoLicenseChange } from '$lib/photoDisplay';
+import type { PublicPhoto, PhotoAnnotation, PhotoLicenseChange, NearbyPhoto } from '$lib/photoDisplay';
 import { ssrAuthHeaders, viewerIdOf } from '$lib/ssrAuth.server';
 
 export const load: PageServerLoad = async ({ params, fetch, locals }) => {
@@ -15,6 +15,7 @@ export const load: PageServerLoad = async ({ params, fetch, locals }) => {
 	const publicUrl = `${backendInternalUrl}/photos/public/${encodeURIComponent(photoUid)}`;
 	const annotationsUrl = `${backendInternalUrl}/annotations/photos/${encodeURIComponent(parts.id)}`;
 	const licenseHistoryUrl = `${backendInternalUrl}/photos/${encodeURIComponent(parts.id)}/license-history`;
+	const nearbyUrl = `${backendInternalUrl}/bestof/near/${encodeURIComponent(parts.id)}`;
 
 	// With the ticket, user_rating and is_own_photo come back resolved for this
 	// visitor. Without it they are null and false, which is what used to make the
@@ -27,11 +28,17 @@ export const load: PageServerLoad = async ({ params, fetch, locals }) => {
 	// the public fields, and the endpoint authenticates through
 	// get_current_user_optional_with_query, which answers a ticket with a 401
 	// rather than degrading to anonymous.
+	//
+	// The "best photos around" strip rides here too, for the same reason, and
+	// because server-rendered is the point of it: its cards are <a href> links
+	// to the neighbouring /photo/ pages, there for crawlers as much as readers.
+	// With the ticket — hidden-content filtering is per visitor.
 	const headers = ssrAuthHeaders(locals);
-	const [publicRes, annotationsRes, licenseHistoryRes] = await Promise.all([
+	const [publicRes, annotationsRes, licenseHistoryRes, nearbyRes] = await Promise.all([
 		fetch(publicUrl, { headers }),
 		fetch(annotationsUrl, { headers }),
 		fetch(licenseHistoryUrl),
+		fetch(nearbyUrl, { headers }).catch(() => null),
 	]);
 
 	if (publicRes.status === 404) {
@@ -47,6 +54,8 @@ export const load: PageServerLoad = async ({ params, fetch, locals }) => {
 	const history = licenseHistoryRes.ok ? await licenseHistoryRes.json() : {};
 	const licenseHistory: PhotoLicenseChange[] = history.entries ?? [];
 	const outflowHistory: PhotoLicenseChange[] = history.outflow_entries ?? [];
+	// An extra: on any failure the page renders without it
+	const nearby: NearbyPhoto[] = nearbyRes?.ok ? ((await nearbyRes.json()).photos ?? []) : [];
 
-	return { photo, annotations, licenseHistory, outflowHistory, viewer_id: viewerIdOf(photo) };
+	return { photo, annotations, licenseHistory, outflowHistory, nearby, viewer_id: viewerIdOf(photo) };
 };

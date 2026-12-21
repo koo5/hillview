@@ -25,12 +25,19 @@ left alone: what is open prints.
 
 The pills flip to a paper palette while the mode is on — white with black
 text and a thin dark outline, for both the annotation labels
-(`LABEL_PALETTE_PRINT` in `shared/zoomview/labelPaint.ts`) and the terrain
-slats (`SKY_PILL_PALETTE_PRINT` in `shared/terrain/labelPills.ts`; settlements
-keep a faint blue cast) — and the leaders get thicker (annotation ×2, slats
-2.5 px at scale 1): a stationary hairline over a photo is easy to miss on a
-sheet. Both painters take the palette as an optional style field; their
-defaults, and the on-screen look, are unchanged.
+(`ANNOTATION_PILL_PALETTE_PRINT` in `OpenSeadragonViewer.svelte`) and the
+terrain slats (`SKY_PILL_PALETTE_PRINT` in `hillview_common/terrain/labelPills.ts`;
+settlements keep a faint blue cast) — and the leaders get thicker (annotation
+×2, slats 2.5 px at scale 1): a stationary hairline over a photo is easy to
+miss on a sheet. Both kinds go through one painter, `paintSkyPills`, which
+takes the palette as an optional style field; its defaults, and the on-screen
+look, are unchanged. The "N of M labels shown" count is screen chrome and does
+not print — and nothing is revealed by hover on paper, so a label the layout
+had no room for is simply absent from the sheet. Nor does any label run under
+the QR tile: while the mode is on, the tile's box is kept clear by the layout
+(`slatMeetsAny` in `ensureLabelLayout`) — a label that would cover it is left
+out, or moves to a band above or below the photo if there is one, and no
+leader passes behind it.
 
 Ctrl+P (or the hint strip's **Print** button) prints; **Esc** or **Exit**
 leaves the mode. Mouse navigation is locked while the mode is on so the view
@@ -97,13 +104,18 @@ moment the container is scaled for the page while OSD's own canvas
 
 ## Layers
 
-Bottom to top inside the OSD container: annotation leaders
-(`osd-label-leader-canvas`) — terrain canvas (horizon, slat leaders, slats;
-slats painted after all their leaders) — annotation pills
-(`osd-label-canvas`). So no leader of either kind is drawn across a label of
-either kind, and the pills stay readable over the horizon line. `paintLabels`
-takes `pass: 'leaders' | 'pills'` for the split; the workbench keeps calling it
-once with the default.
+Bottom to top inside the OSD container: terrain canvas (`osd-terrain-canvas`:
+horizon, slat leaders, slats; slats painted after all their leaders) —
+annotation labels (`osd-label-canvas`: their leaders, then their slats). The
+two canvases are painted from one layout (`ensureLabelLayout`), in which no
+two slats of either kind overlap, so the order only decides what a leader may
+cross: an annotation's 8 px leader is short enough not to matter, and the
+annotation slats stay readable over the horizon line. There is no separate
+leader canvas any more — it existed for the long leaders of the edge layout
+(`buildLabelCommands`, and `paintLabels` with `pass: 'leaders' | 'pills'`, in
+`hillview_common/zoomview`). Nothing in this repository lays labels out that
+way now: the admin graduation viewer (`OsdViewer.svelte`) draws slats as well,
+through `layoutBoxLabels` in `frontend/src/lib/zoomLabels.ts`.
 
 ## Verifying
 

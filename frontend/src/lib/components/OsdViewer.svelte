@@ -3,15 +3,9 @@
 	import { buildTileSource, type DziPyramid } from '$zoomview/tileSource';
 	import { OSD_VIEWER_DEFAULTS, initialSourceFor, swapInMainSource } from '$zoomview/viewerInit';
 	import '@annotorious/openseadragon/annotorious-openseadragon.css';
-	import {
-		buildLabelCommands,
-		resolveOverlaps,
-		LABEL_PAD,
-		LABEL_PILL_H,
-		LABEL_GAP,
-		type LabelInput
-	} from '$zoomview/labelLayout';
-	import { paintLabels } from '$zoomview/labelPaint';
+	import { LABEL_PAD, LABEL_PILL_H, LABEL_GAP } from '$zoomview/labelLayout';
+	import { paintSkyPills } from '$terrain/labelPills';
+	import { ANNOTATION_LABEL_LEADER, ANNOTATION_PILL_PALETTE, layoutBoxLabels } from '$lib/zoomLabels';
 
 	export interface OsdRect {
 		id: string;
@@ -68,16 +62,21 @@
 	let labelRaf = 0;
 	let lastFingerprint = '';
 
-	// edge-label style (same base values as the frontend viewer, fixed scale 1)
-	const LABEL_STYLE = {
-		labelFont: 'bold 12px system-ui,sans-serif',
-		labelPad: LABEL_PAD,
-		leaderWidth: 1.5,
-		leaderDash: 15,
-		pillRadius: 4,
-		textBaselineOffset: 5
-	};
-	const LABEL_MARGIN = 14;
+	// Labels are the zoom view's: a slat rising from the top of its rectangle
+	// (see $lib/zoomLabels), at a fixed scale 1 and in the rectangle's own
+	// colour. There are one or two rectangles here, and every one of them
+	// keeps its label — layoutBoxLabels moves a label that would cover
+	// another, it never drops one.
+	const LABEL_FONT = 'bold 12px system-ui,sans-serif';
+	const LABEL_LEADER_WIDTH = 1.5;
+	// the rectangles' outlines (see the annotator's style below)
+	const KIND_STROKE = { current: 'rgba(108,164,255,0.9)', other: 'rgba(224,162,58,0.9)' };
+
+	// the canvas in CSS pixels — what labels and marks are laid out in — over
+	// a bitmap devicePixelRatio times larger, so the text is sharp
+	let canvasW = 0;
+	let canvasH = 0;
+	let canvasDpr = 1;
 
 	function scheduleLabels() {
 		if (!labelRaf) {
@@ -94,33 +93,48 @@
 	}
 
 	function drawLabels() {
-		if (!labelCanvas || !viewer?.viewport) return;
-		const W = labelCanvas.width;
-		const H = labelCanvas.height;
+		if (!labelCanvas || !viewer?.viewport || !canvasW) return;
+		const W = canvasW;
+		const H = canvasH;
 		const ctx = labelCanvas.getContext('2d');
 		if (!ctx) return;
-		ctx.font = LABEL_STYLE.labelFont;
+		ctx.font = LABEL_FONT;
 
-		const inputs: LabelInput[] = [];
-		for (const r of rects) {
+		const boxes = [];
+		// the rectangle the edit is about claims its place first
+		for (const r of [...rects].sort((a, b) => Number(b.kind === 'current') - Number(a.kind === 'current'))) {
 			if (!r.label) continue;
 			const vp = vpRect(r);
-			const sc = viewer.viewport.viewportToViewerElementCoordinates(
-				new OSD.Point(vp.x + vp.width / 2, vp.y + vp.height / 2)
+			const tl = viewer.viewport.viewportToViewerElementCoordinates(new OSD.Point(vp.x, vp.y));
+			const br = viewer.viewport.viewportToViewerElementCoordinates(
+				new OSD.Point(vp.x + vp.width, vp.y + vp.height)
 			);
-			const pillW = ctx.measureText(r.label).width + LABEL_PAD * 2;
-			inputs.push({ label: r.label, cx: Math.round(sc.x), cy: Math.round(sc.y), pillW, id: r.id });
+			boxes.push({
+				id: r.id,
+				label: r.label,
+				rect: { x0: tl.x, y0: tl.y, x1: br.x, y1: br.y },
+				pillW: ctx.measureText(r.label).width + LABEL_PAD * 2,
+				stroke: KIND_STROKE[r.kind ?? 'other']
+			});
 		}
-		const { cmds, fingerprint } = buildLabelCommands(inputs, W, H, LABEL_MARGIN, {
-			pillH: LABEL_PILL_H
-		});
-		// marks move with the viewport too — fold their projected xs into the
-		// skip fingerprint so pure pans still repaint them
-		const markFp = marks.map((m) => `${m.id}@${Math.round(screenX(m.x))}`).join(';');
-		if (fingerprint + '|' + markFp === lastFingerprint) return;
-		lastFingerprint = fingerprint + '|' + markFp;
-		resolveOverlaps(cmds, W, H, { gap: LABEL_GAP });
-		paintLabels(ctx, W, H, cmds, LABEL_STYLE);
+		// rectangles and marks both move with the viewport: skip the repaint
+		// only when none of them moved
+		const fingerprint =
+			`${W}x${H}|` +
+			boxes.map((b) => `${b.id}:${b.label}@${[b.rect.x0, b.rect.y0, b.rect.x1, b.rect.y1].map(Math.round)}`).join(';') +
+			'|' +
+			marks.map((m) => `${m.id}@${Math.round(screenX(m.x))}`).join(';');
+		if (fingerprint === lastFingerprint) return;
+		lastFingerprint = fingerprint;
+
+		ctx.setTransform(canvasDpr, 0, 0, canvasDpr, 0, 0);
+		ctx.clearRect(0, 0, W, H);
+		paintSkyPills(
+			ctx,
+			layoutBoxLabels(boxes, W, H, { pillH: LABEL_PILL_H, leader: ANNOTATION_LABEL_LEADER, gap: LABEL_GAP }),
+			{ anchorDot: false, leaderLift: 0, leaderWidth: LABEL_LEADER_WIDTH, palette: ANNOTATION_PILL_PALETTE }
+		);
+		ctx.textBaseline = 'alphabetic';
 		paintMarks(ctx, W, H);
 	}
 
@@ -257,8 +271,11 @@
 
 		resizeObserver = new ResizeObserver(() => {
 			if (!labelCanvas) return;
-			labelCanvas.width = el.offsetWidth;
-			labelCanvas.height = el.offsetHeight;
+			canvasW = el.offsetWidth;
+			canvasH = el.offsetHeight;
+			canvasDpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 3);
+			labelCanvas.width = Math.round(canvasW * canvasDpr);
+			labelCanvas.height = Math.round(canvasH * canvasDpr);
 			lastFingerprint = '';
 			scheduleLabels();
 		});
@@ -286,9 +303,12 @@
 
 <div style="position:relative">
 	<div bind:this={el} style="height:{viewHeight}px; background:#000; border-radius:8px"></div>
+	<!-- width/height spelled out: a canvas is a replaced element, and inset:0
+	     alone would leave it at its bitmap's size, not the box's -->
 	<canvas
 		bind:this={labelCanvas}
-		style="position:absolute; inset:0; pointer-events:none; z-index:5; border-radius:8px"
+		data-testid="graduation-osd-label-canvas"
+		style="position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:5; border-radius:8px"
 	></canvas>
 	<div class="osd-btns">
 		{#if focus}

@@ -106,16 +106,19 @@ class APIClient:
 		return response.json()
 
 	# Debug Operations
-	def recreate_test_users(self, timeout: float = HTTP_REQUEST_TIMEOUT_SECONDS) -> Dict[str, Any]:
-		"""Recreate test users."""
+	def recreate_test_users(self, timeout: Optional[float] = None) -> Dict[str, Any]:
+		"""Recreate test users. No timeout by default: it deletes every photo the test
+		users own, which can take minutes, for the reason given in clear_database."""
 		url = f"{self.api_url}/debug/recreate-test-users"
 		logger.debug(f"POST {url} (timeout={timeout}s)")
 		response = requests.post(url, timeout=timeout)
 		response.raise_for_status()
 		return response.json()
 
-	def clear_database(self, timeout: float = HTTP_REQUEST_TIMEOUT_SECONDS) -> Dict[str, Any]:
-		"""Clear database."""
+	def clear_database(self, timeout: Optional[float] = None) -> Dict[str, Any]:
+		"""Clear database. No timeout by default: on a full database the wipe takes
+		minutes, and a client that gives up disconnects, which cancels the handler and
+		rolls the wipe back (see clear_test_database)."""
 		url = f"{self.api_url}/debug/clear-database"
 		logger.debug(f"POST {url} (timeout={timeout}s)")
 		response = requests.post(url, timeout=timeout)

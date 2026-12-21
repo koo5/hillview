@@ -2,6 +2,7 @@
  * Shared utilities for mocking Mapillary data across Playwright tests
  */
 import { BACKEND_URL } from './adminAuth';
+import { clearDatabase } from './testUsers';
 
 export interface MockMapillaryPhoto {
   id: string;
@@ -149,10 +150,9 @@ export async function restoreLiveMapillary() {
 export async function setupMockMapillaryData(page: any, mockData: MockMapillaryData) {
   // Clear database/cache first to remove any cached data (prevents cache+live duplication)
   // Must happen before setting mock data, since clear-database wipes PICS_DIR including mock images
-  const cacheResponse = await page.request.post(`${BACKEND_URL}/api/debug/clear-database`);
-  if (cacheResponse.status() === 200) {
-    console.log('✓ Cleared database/cache');
-  }
+  // clearDatabase throws on failure: a test must not carry on against a half-wiped DB.
+  await clearDatabase();
+  console.log('✓ Cleared database/cache');
 
   // Set mock data (generates mock images in PICS_DIR/mapillary-mock/)
   await setMockMapillaryData(page, mockData);

@@ -14,7 +14,7 @@
  */
 import { writable, derived, get } from 'svelte/store';
 import type { PhotoData } from './types/photoTypes';
-import { photoInFront, bearingState, timelinePinned, hunterMode, setHunterMode } from './mapState';
+import { photoInFront, bearingState, timelinePinned } from './mapState';
 import { http } from './http';
 import { addAlert } from './alertSystem.svelte';
 import { localStorageSharedStore } from './svelte-shared-store';
@@ -259,10 +259,6 @@ async function loadWindow(anchorId: string): Promise<boolean | 'superseded'> {
 	}
 }
 
-// Hunter mode the user was in before the walk forced it on, so we can restore it
-// on close (null = not currently overriding).
-let hunterModeBeforeTimeline: boolean | null = null;
-
 // The photo id the walk is anchored on, kept even when the loaded list is empty
 // (e.g. a content filter hid every photo) so loosening the filter can reload here.
 let lastTimelineAnchorId: string | null = null;
@@ -274,13 +270,9 @@ export async function startTimeline(anchor: PhotoData, dir?: WalkDirection) {
 		return;
 	}
 
-	// The walk visits a user's whole capture sequence — mostly non-featured photos,
-	// which aren't navigable in tourist mode. So the timeline owns hunter mode while
-	// open; remember the prior mode to restore on close.
-	if (!get(timelineActive)) {
-		hunterModeBeforeTimeline = get(hunterMode);
-		setHunterMode(true);
-	}
+	// The walk visits a user's whole capture sequence — mostly non-featured photos.
+	// They stay navigable in tourist mode because the pinned window is part of the
+	// photo context (isInPhotoContext in mapState); the walk never touches hunter mode.
 
 	timelineUsers.set([{ id: ownerId, username: ownerUsernameOf(anchor) || ownerId }]);
 	timelineActive.set(true);
@@ -426,12 +418,6 @@ export function stopTimeline() {
 	timelineLoading.set(false);
 	timelinePinned.set(new Set());
 	lastTimelineAnchorId = null;
-
-	// Restore the hunter mode we forced on at open.
-	if (hunterModeBeforeTimeline !== null) {
-		setHunterMode(hunterModeBeforeTimeline);
-		hunterModeBeforeTimeline = null;
-	}
 }
 
 // Content filters narrow the walk too: when they change during an active walk,
@@ -440,18 +426,6 @@ export function stopTimeline() {
 // immediate fire on subscribe is a no-op — no walk is active at module load.
 filters.subscribe(() => {
 	if (get(timelineActive)) reloadAroundCursor();
-});
-
-// Hunter mode is an invariant of an open walk (its mostly-non-featured photos
-// aren't navigable in tourist mode). So leaving hunter mode while the walk is open
-// closes it — and honours the choice: clear the saved mode so stopTimeline doesn't
-// turn hunter back on. (setHunterMode(true) at open fires on=true → no-op here; the
-// restore on a normal close runs after timelineActive is already false → no-op.)
-hunterMode.subscribe(on => {
-	if (!on && get(timelineActive)) {
-		hunterModeBeforeTimeline = null;
-		stopTimeline();
-	}
 });
 
 // Follow the user's map selection: when the front photo is set by a user action — a marker

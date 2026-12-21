@@ -3,6 +3,20 @@ import { backendInternalUrl } from '$lib/config.server';
 import { parsePageParam } from '$lib/bestofPaging';
 import { ssrAuthHeaders, viewerIdOf } from '$lib/ssrAuth.server';
 
+// Renditions the grid card reads (PhotoItem's getPhotoUrl). The rest stay out
+// of the page: the load data is serialized into an inline <script>, and Google
+// harvests image URLs from it — it credited the panoramas' 3840_crop (their
+// image-search rendition, named in the sitemap for their OWN /photo/ pages) to
+// /bestof, so Google Images sent "dívčí hrady" to the listing instead of the
+// panorama. It was also most of the page's 260 KB.
+const GRID_SIZES = ['320_crop', '320'];
+
+function gridSizesOnly<T extends { sizes?: Record<string, unknown> | null }>(photo: T): T {
+	if (!photo.sizes) return photo;
+	const sizes = Object.fromEntries(Object.entries(photo.sizes).filter(([key]) => GRID_SIZES.includes(key)));
+	return { ...photo, sizes };
+}
+
 /**
  * Server-renders one page of the ranking. ?page=N is the crawlable, shareable
  * address of a position: Googlebot does not scroll a lazy-loading list to its
@@ -37,7 +51,7 @@ export const load: PageServerLoad = async ({ fetch, url, locals }) => {
 
 		const data = await response.json();
 		return {
-			photos: data.photos ?? [],
+			photos: (data.photos ?? []).map(gridSizesOnly),
 			has_more: data.has_more ?? false,
 			page: data.page ?? page,
 			viewer_id: viewerIdOf(data)

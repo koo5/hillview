@@ -1,6 +1,6 @@
 <script lang="ts">
     import {onDestroy} from 'svelte';
-    import {photoInFront, photosInArea, photosInRange, photoToLeft, photoToRight, photoUp, photoDown, updateBearing} from "$lib/mapState";
+    import {photoInFront, photosInArea, photosInRange, photoToLeft, photoToRight, photoUp, photoDown, updateBearing, markerClickTick} from "$lib/mapState";
     import {timelineActive, timelinePhotos, timelineCursor} from '$lib/timeline';
     import {TimelineImagePreloader} from '$lib/timelineImagePreloader';
     import {turn_to_photo_to} from "$lib/data.svelte";
@@ -206,6 +206,11 @@
 					{#if photo}
 						<Photo photo={photo} className="{cls[index]}" {clientWidth} onInteraction={handlePhotoInteraction} onImageReady={handleImageReady}/>
 					{/if}
+					{#if cls[index] === 'front' && $markerClickTick}
+						{#key $markerClickTick}
+							<div class="marker-click-flash" data-testid="gallery-marker-click-flash"></div>
+						{/key}
+					{/if}
 				</div>
 			{/each}
 
@@ -313,6 +318,20 @@
         overflow: hidden;
         max-width: 100%;
         max-height: 100%;
+    }
+
+    .marker-click-flash {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.9);
+        opacity: 0;
+        animation: markerClickFlash 0.1s ease-out;
+    }
+
+    @keyframes markerClickFlash {
+        0% { opacity: 1; }
+        100% { opacity: 0; }
     }
 
     .photo-slot.up {
