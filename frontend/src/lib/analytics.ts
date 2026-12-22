@@ -12,8 +12,11 @@ declare global {
 	}
 }
 
-export function track(event: string, data?: Record<string, string | number | boolean>) {
-	window.umami?.track((props) => ({...props, url: location.pathname, name: event, data}));
+/** false when Umami is not loaded: the event went nowhere */
+export function track(event: string, data?: Record<string, string | number | boolean>): boolean {
+	if (!window.umami) return false;
+	window.umami.track((props) => ({...props, url: location.pathname, name: event, data}));
+	return true;
 }
 
 export function identify(userId: string, data?: Record<string, string | number | boolean>) {

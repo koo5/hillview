@@ -22,7 +22,7 @@ describe('world3dPerf', () => {
 	it('sends one a minute at most, and only so many a page', () => {
 		const sent: string[] = [];
 		let t = 0;
-		const report = perfReporter((event) => sent.push(event), () => t);
+		const report = perfReporter((event) => { sent.push(event); return true; }, () => t);
 		report(burst);
 		t += PERF_INTERVAL_MS - 1;
 		report(burst);
@@ -36,12 +36,17 @@ describe('world3dPerf', () => {
 
 	it('a perf test sends every move, unthrottled, as world3dBench, its tag with it; the page\'s own count untouched', () => {
 		const sent: { event: string; bench: unknown }[] = [];
-		const report = perfReporter((event, data) => sent.push({ event, bench: data.bench }), () => 0);
+		const report = perfReporter((event, data) => { sent.push({ event, bench: data.bench }); return true; }, () => 0);
 		for (let i = 0; i < PERF_PER_PAGE + 3; i++) report({ ...burst, bench: `r|defaults|move${i}` });
 		expect(sent.length).toBe(PERF_PER_PAGE + 3);
 		expect(sent.every((s) => s.event === 'world3dBench')).toBe(true);
 		expect(sent[0].bench).toBe('r|defaults|move0');
 		report(burst);
 		expect(sent.at(-1)!.event).toBe('world3dPerf');
+	});
+
+	it('a perf test is told when its result could not be sent', () => {
+		expect(perfReporter(() => false)({ ...burst, bench: 'r|defaults|turn' })).toBe(false);
+		expect(perfReporter(() => true)({ ...burst, bench: 'r|defaults|turn' })).toBe(true);
 	});
 });
