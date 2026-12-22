@@ -1,5 +1,10 @@
 # Terrain mode — UX design & plan
 
+**Removed from the app in 2026-12**: the horizon overlays on photos
+(`terrain-overlay-graduation.md`) and the 3D world took its place. The
+renders, their API and the shared viewer live on in the workbench. What
+follows is the design record.
+
 Status: agreed 2026-07, branch `terrain-depth-panoramas` (5 commits: renderer +
 worker + bench, shared viewer, datum/DTM split + mosaic builder, e2e golden
 thread, whole-CZ downloader). This doc is the design record for integrating

@@ -42,8 +42,7 @@ Two separate absolutely-positioned clusters over the Leaflet map
    meaning"): no dashed band — one solid 2 dp line exactly on the range
    (`RangeRing.kt`), with the white fill to the same radius.
 3. **Photo markers** (see the marker section).
-4. **`BearingStateArrow`** in an SVG overlay, hidden while
-   `$app.activity === 'terrain'`. Gets `fullCircleHitArea` when
+4. **`BearingStateArrow`** in an SVG overlay. Gets `fullCircleHitArea` when
    `$bearingMode === 'car' && $gpsOrientationEnabled`.
 
 **frontend2 adds** a GPS accuracy disc (user, 2026-10-10: "gps accuracy
@@ -446,18 +445,18 @@ merge; phone-in-hand review drove this pass.
 - **Routes vs activities.** `/` IS the app: `Main.svelte`. The hamburger
   menu navigates to real routes (settings, device-photos, login, about…);
   everything on the main page is an *activity* — `$app.activity` ∈
-  `view | capture | lines | terrain` — switched by floating buttons, not
+  `view | capture | lines | search | 3d` — switched by floating buttons, not
   navigation. Activity is persisted (appSettings localStorage store) and
   survives restarts; `VITE_PICS_OFF` builds force `view`.
 - **The split.** Main is a draggable resizable split (portrait:
   top/bottom, landscape: left/right; `splitPercent` persisted, min pane
   100px). The **photo panel** shows exactly one of: CompassCalibration
-  (outranks everything) → CameraCapture (capture) → Lines → TerrainPane →
+  (outranks everything) → CameraCapture (capture) → Lines → SearchPane → WorldPane →
   PhotoGallery (view default). The **map panel** holds the Map — ALWAYS
   mounted, every activity — plus PhotoInfoWindow.
 - **Floating controls** over everything: hamburger, camera toggle (icon
-  rotates with `relativeOrientationExif`), lines toggle, terrain toggle
-  (only when terrain is available).
+  rotates with `relativeOrientationExif`), lines toggle, 3D toggle
+  (only when the 3D world is available).
 - **toggleCamera nuances**: switching INTO capture bumps zoom to ≥17;
   entering capture enables location + bearing tracking (this is where the
   OS location permission dialog first appears); returning to view stands

@@ -8,7 +8,7 @@ obligations don't stay behind in the worker.
 
 Mechanism in one line: the worker stamps `TERRAIN_ATTRIBUTION` into every
 render's `meta.attribution` (`enrich/terrain/worker.py`), the viewers display
-it (`frontend/src/lib/components/TerrainPane.svelte` statusbar), and the
+it (the workbench's terrain page, and the zoom view under an overlay), and the
 containerized auto-GLO-30 path defaults the env to the required Copernicus
 notice (`enrich/terrain/docker-entrypoint.sh`). Attribution is data carried
 by each render, not UI copy — a render made from different sources carries a
@@ -39,8 +39,8 @@ are all in Art. 6:
   > European Union and ESA; all rights reserved
 
   Discharged: this is the entrypoint's `TERRAIN_ATTRIBUTION` default, so it
-  rides in `meta.attribution` and the terrain pane displays it under the
-  viewer.
+  rides in `meta.attribution` and the viewers display it under the
+  picture.
 
 * **6(a) — distributing the *data* itself.** Same notice minus the "produced
   using" prefix. Only relevant if we ever serve DEM tiles or elevation
@@ -100,7 +100,7 @@ Source: `GET /api/terrain/peaks` (`enrich/api/app/routers/terrain.py`)
 querying Overpass. Licence: **ODbL** — display "© OpenStreetMap
 contributors" wherever the peak data is shown.
 
-Discharged: the terrain pane appends "peaks © OpenStreetMap contributors" to
+Discharged: the viewers append "peaks © OpenStreetMap contributors" to
 the attribution line whenever peak candidates are loaded. This is separate
 from (and additional to) the Leaflet map-tile attribution — the panorama
 viewer is not the map, so it can't borrow the map's credit line.

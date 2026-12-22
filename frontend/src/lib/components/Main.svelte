@@ -12,7 +12,7 @@
 		Bug,
 		Maximize2,
 		Minimize2
-	, Mountain} from 'lucide-svelte';
+	} from 'lucide-svelte';
 	import {
 		app,
 		sources,
@@ -42,11 +42,9 @@
 	import CompassCalibration from './CompassCalibration.svelte';
 	import Lines from './Lines.svelte';
 	import SearchPane from './SearchPane.svelte';
-	import TerrainPane from './TerrainPane.svelte';
 	import WorldPane from './WorldPane.svelte';
 	import { worldModeAvailable } from '$lib/world';
 	import { worldView } from '$lib/worldViewState';
-	import { terrainModeAvailable, terrainViewRect } from '$lib/terrain.svelte';
 import TimelinePanel from './TimelinePanel.svelte';
 	import PhotoInfoWindow from './PhotoInfoWindow.svelte';
 	import {
@@ -90,7 +88,6 @@ import TimelinePanel from './TimelinePanel.svelte';
 
 	$: showCameraView = $app.activity === 'capture';
 	$: showLinesEditor = $app.activity === 'lines';
-	$: showTerrainPane = $app.activity === 'terrain';
 	$: showWorldPane = $app.activity === '3d';
 	$: showSearchPane = $app.activity === 'search';
 
@@ -104,12 +101,6 @@ import TimelinePanel from './TimelinePanel.svelte';
 	function toggleWorld() {
 		const mode = showWorldPane ? 'view' : '3d';
 		track(mode === '3d' ? 'activityWorld' : 'activityView');
-		app.update(a => ({...a, activity: mode}));
-	}
-
-	function toggleTerrain() {
-		const mode = showTerrainPane ? 'view' : 'terrain';
-		track(mode === 'terrain' ? 'activityTerrain' : 'activityView');
 		app.update(a => ({...a, activity: mode}));
 	}
 
@@ -144,9 +135,6 @@ import TimelinePanel from './TimelinePanel.svelte';
 
 	// When update_url becomes true, flush current photo state that may have
 	// been missed (photoInFront can fire before update_url is enabled).
-	$: if (update_url && $app.activity !== 'terrain') {
-		updateUrlParams({ tx1: null, ty1: null, tx2: null, ty2: null });
-	}
 
 	$: if (update_url) {
 		// A user can move or turn after mapReady but before URL syncing starts.
@@ -208,24 +196,6 @@ import TimelinePanel from './TimelinePanel.svelte';
 		const unsubscribe1 = photoInFront.subscribe(photo => {
 			if (!update_url) return;
 			flushPhotoToUrl(photo);
-		});
-
-		// Sync the terrain viewport rect to its namespaced URL twin (tx1..ty2
-		// — the zoom view convention, kept unambiguous between modes). The
-		// store nulls on selection change and never fires outside terrain
-		// mode (the pane owns it), so null simply clears the params.
-		const unsubscribeTerrainRect = terrainViewRect.subscribe(rect => {
-			if (!update_url) return;
-			if (rect && get(app).activity === 'terrain') {
-				updateUrlParams({
-					tx1: rect.x1.toFixed(6),
-					ty1: rect.y1.toFixed(6),
-					tx2: rect.x2.toFixed(6),
-					ty2: rect.y2.toFixed(6),
-				});
-			} else {
-				updateUrlParams({ tx1: null, ty1: null, tx2: null, ty2: null });
-			}
 		});
 
 		// Sync zoom viewport bounds to URL params
@@ -290,7 +260,6 @@ import TimelinePanel from './TimelinePanel.svelte';
 		return () => {
 			unsubscribe1();
 			unsubscribeZoomBounds();
-			unsubscribeTerrainRect();
 			unsubscribeZoomClose();
 			unsubscribePendingClose();
 			unsubscribePendingZoom();
@@ -633,18 +602,6 @@ import TimelinePanel from './TimelinePanel.svelte';
 	</svg>
 </button>
 
-{#if terrainModeAvailable}
-<button
-	class="terrain-button {showTerrainPane ? 'active' : ''}"
-	on:click={toggleTerrain}
-	on:keydown={(e) => e.key === 'Enter' && toggleTerrain()}
-	aria-label="{showTerrainPane ? 'Close terrain view' : 'Show terrain view'}"
-	title="{showTerrainPane ? 'Close terrain view' : 'Show terrain view'}"
-	data-testid="terrain-button"
->
-	<Mountain size={24} />
-</button>
-{/if}
 
 
 <!--{#if BROWSER}
@@ -726,8 +683,6 @@ import TimelinePanel from './TimelinePanel.svelte';
 			<Lines />
 		{:else if showSearchPane}
 			<SearchPane canSelect={$mapReady} onSelect={(place) => mapComponent?.showPlace(place)} />
-		{:else if showTerrainPane}
-			<TerrainPane />
 		{:else if showWorldPane}
 			{#if $mapReady}<WorldPane />{/if}
 		{:else}
@@ -925,34 +880,6 @@ import TimelinePanel from './TimelinePanel.svelte';
 	.lines-button.active {
 		background: #4a90e2;
 		color: white;
-	}
-
-	.terrain-button {
-		position: absolute;
-		top: calc(0px + var(--safe-area-inset-top, 10px));
-		left: calc(200px + var(--safe-area-inset-left, 10px));
-		z-index: 30001;
-		background: white;
-		border-radius: 50%;
-		width: 40px;
-		height: 40px;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
-		cursor: pointer;
-		border: none;
-		padding: 0;
-		transition: all 0.2s ease;
-	}
-
-	.terrain-button.active {
-		background: #4a90e2;
-		color: white;
-	}
-
-	.terrain-button:hover {
-		transform: scale(1.05);
 	}
 
 	.world-button {
