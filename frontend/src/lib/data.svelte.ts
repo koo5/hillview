@@ -14,7 +14,6 @@ import {photoInFront, photoToLeft, photoToRight, photoUp, photoDown} from './map
 import {updateBearingWithPhoto} from './bearingTracking';
 import {getSettings, updateSettings} from "$lib/settings";
 import {worldModeAvailable} from "$lib/world";
-import {terrainModeAvailable} from "$lib/terrainAvailability";
 
 const doLog = false;
 
@@ -24,7 +23,7 @@ export let splitPercent = localStorageReadOnceSharedStore('splitPercent', 50);
 /** the split gives the map nothing: it stays loaded but out of the loop, following nothing until it is shown again
  * (Map.svelte; the operator 12-10: leaflet left out of the loop at 100%) */
 export const mapHidden = derived(splitPercent, (p) => p >= 100);
-export type AppActivity = 'capture' | 'view' | 'lines' | 'terrain' | '3d' | 'search';
+export type AppActivity = 'capture' | 'view' | 'lines' | '3d' | 'search';
 
 export interface Line {
 	label: string;
@@ -192,6 +191,8 @@ export let appSettings = localStorageReadOnceSharedStore('appSettings', {
 // Upgrade the activity saved by older builds before syncing it to the app.
 if ((get(appSettings).activity as string) === 'world') {
 	appSettings.update(settings => ({...settings, activity: '3d'}));
+} else if ((get(appSettings).activity as string) === 'terrain') {
+	appSettings.update(settings => ({...settings, activity: 'view'}));
 }
 
 // Main app store with both persisted and session-specific fields
@@ -214,7 +215,6 @@ export let app = writable<{
 function availableActivity(activity: AppActivity): AppActivity {
 	if (import.meta.env.VITE_PICS_OFF) return 'view';
 	if (activity === '3d' && !worldModeAvailable) return 'view';
-	if (activity === 'terrain' && !terrainModeAvailable) return 'view';
 	return activity;
 }
 
@@ -223,7 +223,6 @@ export function parseActivityParam(value: string | null): AppActivity | null {
 	switch (value) {
 		case 'view':
 		case '3d':
-		case 'terrain':
 		case 'lines':
 		case 'capture':
 		case 'search':

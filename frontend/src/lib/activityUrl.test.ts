@@ -1,9 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 
-const availability = vi.hoisted(() => ({ worldModeAvailable: true, terrainModeAvailable: true }));
+const availability = vi.hoisted(() => ({ worldModeAvailable: true }));
 vi.mock('$lib/world', () => availability);
-vi.mock('$lib/terrainAvailability', () => availability);
 vi.mock('$app/environment', () => ({ browser: true, dev: true }));
 
 vi.hoisted(() => {
@@ -14,7 +13,6 @@ import { app, appSettings, parseActivityParam } from './data.svelte';
 
 afterEach(() => {
 	availability.worldModeAvailable = true;
-	availability.terrainModeAvailable = true;
 	vi.unstubAllEnvs();
 });
 
@@ -30,19 +28,17 @@ describe('activity URL parameter', () => {
 	});
 
 	it('accepts the other activities and ignores absent or unknown parameters', () => {
-		for (const activity of ['view', 'terrain', 'lines', 'capture', 'search']) {
+		for (const activity of ['view', 'lines', 'capture', 'search']) {
 			expect(parseActivityParam(activity)).toBe(activity);
 		}
-		for (const value of [null, '', 'unknown', '__proto__', 'world']) {
+		for (const value of [null, '', 'unknown', '__proto__', 'world', 'terrain']) {
 			expect(parseActivityParam(value)).toBeNull();
 		}
 	});
 
 	it('falls back to the photo view when a service is unavailable', () => {
 		availability.worldModeAvailable = false;
-		availability.terrainModeAvailable = false;
 		expect(parseActivityParam('3d')).toBe('view');
-		expect(parseActivityParam('terrain')).toBe('view');
 	});
 
 	it('respects builds that disable alternate activities', () => {
