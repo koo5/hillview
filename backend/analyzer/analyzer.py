@@ -46,6 +46,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import sys
 import traceback
 from dataclasses import dataclass
@@ -77,7 +78,9 @@ from analyze_photo import (
 	TEMPERATURE,
 	build_schema,
 	build_prompt_template,
+	frame_height_35mm,
 	generate_focal_length_context,
+	panorama_height_35mm,
 	response_format_for,
 	validate_analysis,
 )
@@ -243,27 +246,49 @@ def check_image(image_url: str) -> bool:
 	return True
 
 
+# Full-frame bodies whose panoramas we stitch: pixels along the 36 mm side of one frame.
+FULL_FRAME_LONG_SIDE_PX = {"Canon EOS 5DS": 8688}
+
+
+def panorama_positions(photo: Photo) -> int:
+	"""How many camera positions a picture was stitched from; 1 for a single photo or a fused stack."""
+	frames = ((photo.exif_data or {}).get('data') or {}).get('pano_frames')
+	return sum(bool(stack) for stack in frames) or 1 if isinstance(frames, list) else 1
+
+
+def get_frame_height(photo: Photo) -> float | None:
+	"""The picture's height on the 35 mm film that get_focal_length refers to; None when it cannot be known."""
+	if panorama_positions(photo) == 1:
+		return frame_height_35mm(photo.width, photo.height)
+	long_side = FULL_FRAME_LONG_SIDE_PX.get(photo.exif_data['data'].get('Model'))
+	return panorama_height_35mm(photo.height, long_side) if long_side else None
+
+
 def get_focal_length(photo: Photo) -> float | None:
-	"""Extract FocalLength35efl from photo EXIF data."""
+	"""The focal length on 35 mm film: exiftool's FocalLength35efl, or a panorama's own FocalLength when its body is full-frame.
+
+	A stitched panorama has no FocalLength35efl: exiftool never saw a sensor size
+	for it. Only its frames' lens setting is carried over.
+	"""
 	if not photo.exif_data:
 		return None
-	# Try common field names
-	for field in ["FocalLength35efl"]:
-		value = photo.exif_data.get('data', {}).get(field)
-		if value is not None:
-			# Handle string values like "50 mm" or "50.0"
-			if isinstance(value, str):
-				import re
-				match = re.search(r'([\d.]+)', value)
-				if match:
-					return float(match.group(1))
-			elif isinstance(value, (int, float)):
-				return float(value)
-	return None
+	data = photo.exif_data.get('data', {})
+	if panorama_positions(photo) > 1 and data.get('FocalLength35efl') is None and data.get('Model') in FULL_FRAME_LONG_SIDE_PX:
+		return _millimetres(data.get('FocalLength'))
+	return _millimetres(data.get('FocalLength35efl'))
+
+
+def _millimetres(value) -> float | None:
+	"""200, 200.0, "200 mm" -> 200.0"""
+	if isinstance(value, str):
+		match = re.search(r'([\d.]+)', value)
+		return float(match.group(1)) if match else None
+	return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def build_prompt_for_mode(distances: bool, features: bool, focal_length_35mm: float | None,
-						  focal_length_hints: bool, distance_table: bool) -> str:
+						  focal_length_hints: bool, distance_table: bool,
+						  frame_height_mm: float | None = None, positions: int = 1) -> str:
 	"""Build the full prompt text for duplicate checking."""
 
 	response_schema = build_schema(distances=distances, features=features)
@@ -271,8 +296,8 @@ def build_prompt_for_mode(distances: bool, features: bool, focal_length_35mm: fl
 
 	focal_length_note = ""
 	if focal_length_35mm and focal_length_35mm > 50 and (focal_length_hints or distance_table):
-		context = generate_focal_length_context(focal_length_35mm, include_hints=focal_length_hints,
-												include_table=distance_table)
+		context = generate_focal_length_context(focal_length_35mm, frame_height_mm, include_hints=focal_length_hints,
+												include_table=distance_table, positions=positions)
 		if context:
 			focal_length_note = f"\n{context}"
 
@@ -426,7 +451,9 @@ async def process_photo(
 		distances=True, features=False,
 		focal_length_35mm=focal_length_35mm,
 		focal_length_hints=True,
-		distance_table=True
+		distance_table=True,
+		frame_height_mm=get_frame_height(photo),
+		positions=panorama_positions(photo),
 	)
 	distances_format = response_format_for(model, distances=True, features=False)
 

@@ -273,7 +273,7 @@ def test_db_document_filters_to_reader_keys_and_stamps_version():
 
 
 def _photo():
-	return types.SimpleNamespace(id="p", original_filename="p.jpg", file_md5="md5x", analysis=None, exif_data=None,
+	return types.SimpleNamespace(id="p", original_filename="p.jpg", file_md5="md5x", analysis=None, exif_data=None, width=None, height=None,
 								 sizes={"640_llm": {"url": "http://example.invalid/p.jpg"}})
 
 

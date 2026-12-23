@@ -7,6 +7,7 @@ import base64
 import copy
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -307,15 +308,50 @@ def build_prompt_template(distances: bool = True, features: bool = True) -> str:
 	return "".join(parts)
 
 
-def compute_distance_for_height(focal_length_mm: float, subject_height_m: float, sensor_height_mm: float = 24) -> float:
-	"""Compute the distance at which a subject of given height fills the frame."""
+def compute_distance_for_height(focal_length_mm: float, subject_height_m: float, frame_height_mm: float) -> float:
+	"""Compute the distance at which a subject of given height fills the picture's height."""
 	f = focal_length_mm / 1000
-	S = sensor_height_mm / 1000
+	S = frame_height_mm / 1000
 	return (subject_height_m * f) / S
 
 
-def generate_focal_length_context(focal_length_mm: float, include_hints: bool = True, include_table: bool = True) -> str:
-	"""Generate a helpful context string for distance estimation based on building heights."""
+def frame_height_35mm(width: int | None, height: int | None) -> float | None:
+	"""How high an uncropped photo is, in mm, on the 35 mm film its equivalent focal length refers to.
+
+	24 for a level 3:2 photo, 36 for an upright one. Other shapes share the film's
+	diagonal, which is how exiftool computes FocalLength35efl. None when the size is
+	unknown or the picture is wider than any single frame: a panorama's height says
+	nothing by itself, see panorama_height_35mm.
+	"""
+	if not width or not height:
+		return None
+	long_side, short_side = max(width, height), min(width, height)
+	ratio = long_side / short_side
+	if ratio > 2.4:
+		return None
+	if abs(ratio - 1.5) < 0.03:  # small crops of focus stacks included
+		return 24.0 if width > height else 36.0
+	return math.hypot(36, 24) * height / math.hypot(width, height)
+
+
+def panorama_height_35mm(height: int | None, frame_long_side_px: int) -> float | None:
+	"""The same for a panorama stitched from full-frame photos at their own scale.
+
+	One 36 mm frame side is frame_long_side_px long, so the panorama's height is
+	that much film. Checked on bf9097a9 (200 mm, Rumburak): five corners of a church
+	1.3 km away give 98.4 % of the lens's own scale.
+	"""
+	return height * 36 / frame_long_side_px if height else None
+
+
+def generate_focal_length_context(focal_length_mm: float, frame_height_mm: float | None, include_hints: bool = True,
+								  include_table: bool = True, positions: int = 1) -> str:
+	"""Generate a helpful context string for distance estimation based on building heights.
+
+	frame_height_mm is the picture's height on 35 mm film (frame_height_35mm or
+	panorama_height_35mm). Without it no table is given: a wrong one is worse than none.
+	"""
+	include_table = include_table and frame_height_mm is not None
 	if not include_hints and not include_table:
 		return ""
 
@@ -327,7 +363,6 @@ def generate_focal_length_context(focal_length_mm: float, include_hints: bool = 
 	else:
 		display_focal_length = round(focal_length_mm)
 
-	sensor_height_mm = 24
 	meters_per_story = 3
 	reference_stories = 10
 	reference_height = reference_stories * meters_per_story
@@ -344,13 +379,15 @@ def generate_focal_length_context(focal_length_mm: float, include_hints: bool = 
 			lines.append(f"Objects appear {magnification:.1f}x larger than naked eye (50mm). ")
 		elif magnification < 1:
 			lines.append(f"Objects appear {1/magnification:.1f}x smaller than naked eye (50mm). ")
+		if positions > 1:
+			lines.append(f"It is a panorama stitched from {positions} such photos side by side; frame height below means the height of the whole panorama.")
 		lines.append("")
 
 	if include_table:
 		lines.append(f"Distance estimation guide using a {reference_stories}-story building ({reference_height}m):")
 		for frac in fractions:
 			effective_height = reference_height / frac
-			distance = compute_distance_for_height(focal_length_mm, effective_height, sensor_height_mm)
+			distance = compute_distance_for_height(focal_length_mm, effective_height, frame_height_mm)
 			pct = int(frac * 100)
 			if distance < 1000:
 				distance_text = f"{distance:.0f}m away"
