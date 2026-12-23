@@ -219,14 +219,25 @@ describe('panZoom action', () => {
 			action.destroy();
 		}));
 
-		it('keeps ordinary wheel zoom inline', withFakeTimers(() => {
+		it('zooms inline with an ordinary wheel, and promotes it like a pinch once the wheel is quiet', withFakeTimers(() => {
 			const onPinchEnd = vi.fn();
 			const action = createAction({ isEmbedded: true, onPinchEnd });
 			wheel(-100, false);
+			const notch = lastState.scale;
+			expect(notch).toBeGreaterThan(1);
+			wheel(-100, false);
+			expect(lastState.scale).toBeCloseTo(notch * notch);
+			expect(onPinchEnd).not.toHaveBeenCalled();
+			vi.runAllTimers();
+			expect(onPinchEnd).toHaveBeenCalledTimes(1);
+			action.destroy();
+		}));
+
+		it('keeps an ordinary wheel zoom inline where nothing takes a pinch', withFakeTimers(() => {
+			const action = createAction({ isEmbedded: true });
 			wheel(-100, false);
 			vi.runAllTimers();
-			expect(lastState.scale).toBeCloseTo(1.21);
-			expect(onPinchEnd).not.toHaveBeenCalled();
+			expect(lastState.scale).toBeGreaterThan(1);
 			action.destroy();
 		}));
 
