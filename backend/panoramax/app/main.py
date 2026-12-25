@@ -222,7 +222,11 @@ async def landing() -> dict:
 		'title': settings.instance_name(),
 		'description': (
 			f"Panoramax-compatible (GeoVisio STAC) view of {settings.instance_name()} "
-			f"photos published under {scope.license}."
+			f"photos published under {scope.license}. "
+			# What the SPDX id does not cover; kept off /api/configuration, whose
+			# description is the text on the catalog's instance cards.
+			'Derived data and the metadata this API serves have their own terms: '
+			'https://hillview.cz/licensing#lo-derivatives'
 		),
 		# Only classes we actually satisfy. Dropped vs an earlier fuller list:
 		#   ogcapi-features-1/core  — needs a /conformance endpoint + real
@@ -247,25 +251,46 @@ async def landing() -> dict:
 	}
 
 
+def _translated(**langs: str) -> dict:
+	"""GeoVisio's shape for a translatable text; `label` is the fallback."""
+	return {'label': langs['en'], 'langs': langs}
+
+
 @app.get('/api/configuration')
 async def configuration() -> dict:
+	"""Field shapes follow the reference GeoVisio server, because catalog clients
+	read them unguarded: the panoramax.fr homepage reads name.label and
+	geo_coverage.langs of every instance, and one instance without geo_coverage
+	leaves its instance list and statistics empty for the whole federation."""
 	scope = settings.active_scope()
+	name = settings.instance_name()
 	return {
-		'name': settings.instance_name(),
+		'name': _translated(en=name, cs=name, fr=name),
 		'logo': settings.logo_url(),
-		# The SPDX slot holds one id, so the derived-data part of the outflow
-		# licence (Hillview's "CC BY-SA 4.0 + LO derivatives") is stated here.
-		'description': (
-			'Hillview (https://hillview.cz) serves a Panoramax-compatible read API. '
-			'Owners opt in per photo; only approved contributions with no anonymization '
-			'doodles are federated. Photos remain hosted on Hillview. '
-			f'They are published under {scope.license} and may be used to create derived '
-			'data, including AI models, under Licence Ouverte 2.0, CC-BY 4.0 or ODbL 1.0. '
-			'The metadata this API serves is published by Hillview under Licence Ouverte 2.0. '
-			'Full terms: https://hillview.cz/licensing#lo-derivatives'
+		# hillview_green_dark, the green of the Tauri app's margins (InsetGradients.svelte).
+		'color': '#689f38',
+		'description': _translated(
+			en=(
+				'Photos of views and landscapes, placed on a map with the direction they were '
+				'taken in, shared from https://hillview.cz by their owners.'
+			),
+			cs='Fotografie krajiny a výhledů s údaji o poloze a směru záběru, sdílené uživateli webu https://hillview.cz.',
+			fr=(
+				'Photos de points de vue et de paysages, placées sur une carte avec leur direction '
+				'de prise de vue, partagées depuis https://hillview.cz par leurs propriétaires.'
+			),
+		),
+		# First line short, second line longer, as GeoVisio's settings docs ask.
+		# The catalog page shows the newline as a space, hence the full stop.
+		'geo_coverage': _translated(
+			en='Mostly Czechia.\nPhotos from anywhere are welcome, uploaded through hillview.cz.',
+			cs='Převážně Česko.\nFotografie mohou pocházet odkudkoli, nahrávají se prostřednictvím webu hillview.cz.',
+			fr="Principalement la Tchéquie.\nLes photos de partout sont les bienvenues, envoyées via hillview.cz.",
 		),
 		'license': {'id': scope.license, 'url': scope.license_url},
-		'auth': {'enabled': False},
+		# No accounts or uploads through this API: catalog pages list us among
+		# the instances not open to contribution.
+		'auth': {'enabled': False, 'registration_is_open': False},
 		# The Panoramax mobile app can be pointed at instances that accept
 		# external contributions; this one is read-only (uploads go through
 		# hillview.cz).

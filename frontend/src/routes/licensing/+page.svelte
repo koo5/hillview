@@ -33,7 +33,7 @@
 			<div class="document-meta">
 				<div class="meta-item">
 					<Calendar size={16} />
-					<span>Last updated: November 2026</span>
+					<span>Last updated: December 2026</span>
 				</div>
 			</div>
 		</header>
@@ -225,6 +225,20 @@
 				Copernicus WorldDEM-30 is © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 				2014-2018, provided under COPERNICUS by the European Union and ESA; all rights
 				reserved. Nothing here implies endorsement by Copernicus, ESA, DLR, Airbus or ČÚZK.
+			</p>
+		</section>
+
+		<section class="document-section" data-testid="licensing-ai-training">
+			<h2>AI training</h2>
+			<p>
+				Please don't use Hillview's content to train AI models, except where our
+				<a href="/robots.txt" data-sveltekit-reload>robots.txt</a> allows it or a photo's own license
+				permits it. Search engines and AI assistants are welcome to use our pages to answer
+				questions and link to them.
+			</p>
+			<p>
+				In legal terms: we reserve our rights, including database rights, against text and data
+				mining under Article 4(3) of Directive (EU) 2019/790.
 			</p>
 		</section>
 

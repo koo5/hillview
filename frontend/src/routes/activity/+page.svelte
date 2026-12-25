@@ -253,11 +253,9 @@
 				<p>Photos will appear here as they are uploaded to Hillview.</p>
 			</div>
 		{:else}
-			<!-- Above the list, not below it: this feed lazy-loads without end, so a
-			     credit at the bottom retreats every time the reader reaches it and is
-			     never seen. -->
 			{#if placeTitledCount}
 				<PlaceAttribution
+					floating
 					label={placeTitledCount === shownPhotos.length ? 'Place names' : 'Some place names'}
 				/>
 			{/if}

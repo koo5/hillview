@@ -219,14 +219,15 @@ describe('panZoom action', () => {
 			action.destroy();
 		}));
 
-		it('zooms inline with an ordinary wheel, and promotes it like a pinch once the wheel is quiet', withFakeTimers(() => {
+		it('zooms inline on an ordinary wheel and promotes once it goes quiet', withFakeTimers(() => {
 			const onPinchEnd = vi.fn();
 			const action = createAction({ isEmbedded: true, onPinchEnd });
+			expect(wheel(-100, false).defaultPrevented).toBe(true);
+			expect(lastState.scale).toBeCloseTo(1.2);
+			vi.advanceTimersByTime(100);
 			wheel(-100, false);
-			const notch = lastState.scale;
-			expect(notch).toBeGreaterThan(1);
-			wheel(-100, false);
-			expect(lastState.scale).toBeCloseTo(notch * notch);
+			expect(lastState.scale).toBeCloseTo(1.44);
+			vi.advanceTimersByTime(100);
 			expect(onPinchEnd).not.toHaveBeenCalled();
 			vi.runAllTimers();
 			expect(onPinchEnd).toHaveBeenCalledTimes(1);
@@ -238,6 +239,16 @@ describe('panZoom action', () => {
 			wheel(-100, false);
 			vi.runAllTimers();
 			expect(lastState.scale).toBeGreaterThan(1);
+			action.destroy();
+		}));
+
+		it('snaps back when an ordinary wheel zooms out below the starting scale', withFakeTimers(() => {
+			const onPinchEnd = vi.fn();
+			const action = createAction({ isEmbedded: true, onPinchEnd });
+			wheel(100, false);
+			vi.runAllTimers();
+			expect(lastState).toEqual({ scale: 1, translateX: 0, translateY: 0 });
+			expect(onPinchEnd).not.toHaveBeenCalled();
 			action.destroy();
 		}));
 

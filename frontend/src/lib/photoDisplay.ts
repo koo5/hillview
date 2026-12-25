@@ -502,6 +502,8 @@ function meaningfulAnnotationText(value: string): string | null {
 	const placeholder = trimmed.toLowerCase();
 	if (!trimmed || placeholder === '?' || placeholder === 'oops') return null;
 	if (isCoordsOnly(trimmed)) return null;
+	// "id=vcelka": an identifier someone noted down, not a name
+	if (/^id=/i.test(trimmed)) return null;
 	return trimmed;
 }
 
@@ -664,11 +666,8 @@ export function annotationPlaces(
 	return out;
 }
 
-export function buildAnnotationSummary(
-	annotations: PhotoAnnotation[] = [],
-	budget = 150,
-	{ counted = false }: { counted?: boolean } = {}
-): string {
+// The distinct labels in the order described above: linked ones first.
+function rankedAnnotationLabels(annotations: PhotoAnnotation[]): string[] {
 	const linked: string[] = [];
 	const unlinked: string[] = [];
 	for (const a of annotations) {
@@ -683,22 +682,51 @@ export function buildAnnotationSummary(
 		if (!label) continue;
 		(segments.some((s) => s.kind === 'link') ? linked : unlinked).push(label);
 	}
-	const labels = dedupeCaseInsensitive([...linked, ...unlinked]);
-	if (!labels.length) return '';
+	return dedupeCaseInsensitive([...linked, ...unlinked]);
+}
 
-	const framed = counted && labels.length >= VIEW_MIN_LABELS;
-	const prefix = framed ? `${labels.length} labeled landmarks: ` : '';
-	budget -= prefix.length;
-
+// The leading labels that fit the budget when joined with ", " — but always at
+// least `min`, even over budget.
+function packLabels(labels: string[], budget: number, min = 1): string[] {
 	const taken: string[] = [];
 	let length = 0;
 	for (const label of labels) {
 		const cost = label.length + (taken.length ? 2 : 0);
-		// Always take at least one label, even an over-budget one
-		if (taken.length && length + cost > budget) break;
+		if (taken.length >= min && length + cost > budget) break;
 		taken.push(label);
 		length += cost;
 	}
+	return taken;
+}
+
+const TEASER_BUDGET = 90;
+
+/**
+ * The few labels a /bestof card shows, from the bare bodies the API ships. The
+ * full set belongs to the photo's own page: /bestof is open to AI training bots
+ * (robots.txt) and /photo/ is not, so the web build's server load replaces each
+ * photo's bodies with this list before they are serialized into the page.
+ *
+ * Applying it to its own output returns the same list, so the card needn't know
+ * whether it holds a trimmed (server-rendered) or a full (lazy-loaded) set. At
+ * least VIEW_MIN_LABELS labels, so that a trimmed photo keeps its generated
+ * "View from …" title.
+ */
+export function annotationTeaser(bodies: string[] | null | undefined): string[] {
+	return packLabels(rankedAnnotationLabels(annotationsFromBodies(bodies)), TEASER_BUDGET, VIEW_MIN_LABELS);
+}
+
+export function buildAnnotationSummary(
+	annotations: PhotoAnnotation[] = [],
+	budget = 150,
+	{ counted = false }: { counted?: boolean } = {}
+): string {
+	const labels = rankedAnnotationLabels(annotations);
+	if (!labels.length) return '';
+
+	const framed = counted && labels.length >= VIEW_MIN_LABELS;
+	const prefix = framed ? `${labels.length} labeled landmarks: ` : '';
+	const taken = packLabels(labels, budget - prefix.length);
 	const rest = labels.length - taken.length;
 	const tail = rest > 0 ? (framed ? ', …' : ` +${rest}`) : '';
 	return prefix + taken.join(', ') + tail;

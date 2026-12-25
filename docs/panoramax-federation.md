@@ -90,9 +90,9 @@ derived data, including AI models, under Licence Ouverte 2.0, CC BY 4.0 or
 ODbL 1.0 — the federation policy's CC option, worded the way its docs word it.
 The label names the platform's terms rather than the platform, and LO because
 it is the most permissive of the three. The ids stay. The federation's SPDX
-slot holds one id, so it declares `CC-BY-SA-4.0` and the configuration
-description (`configuration()` in `backend/panoramax/app/main.py`) states the
-derived-data part. Installed Tauri clients show unfamiliar outflow ids
+slot holds one id, so it declares `CC-BY-SA-4.0`; the derived-data part and the
+metadata licence are stated on /licensing (`#lo-derivatives`), which the `/api`
+landing page's description links to. Installed Tauri clients show unfamiliar outflow ids
 as unknown until their next release. Contribution controls are implemented in
 frontend2 and the [web frontend](panoramax-web.md); Tauri completion remains
 outside the browser follow-up.
@@ -343,7 +343,8 @@ Repo: `gitlab.com/panoramax/server/meta-catalog` (local checkout:
 `/home/koom/repos/panoramax/server/meta-catalog/0/meta-catalog`).
 
 - **Mandatory endpoints**: `/api/configuration` (`add-instance` aborts without
-  it; content stored verbatim, no fields inspected), `/api/collections`
+  it; content stored verbatim, no fields inspected, re-read about once a
+  day), `/api/collections`
   (filter + `rel=next` paging), `/api/collections/{id}/items` (`limit` +
   `rel=next`). Users/map/RSS/search are NOT consumed — the catalog regenerates
   them.
@@ -518,6 +519,14 @@ removals. `PANORAMAX_LOGO_URL` is `/api/configuration`'s `logo`, which the
 meta-catalog stores and serves at `/api/instances/<name>/logo`; the web
 viewer's picture panel always asks explore.panoramax.fr for it, so it shows
 only once we are registered there.
+
+`/api/configuration` must keep the reference server's field shapes even though
+the harvester checks none of them: `name`, `description` and `geo_coverage` are
+`{label, langs}` objects. The catalog's `/instances` page tolerates plain
+strings and missing fields, but the panoramax.fr homepage does not: while ours
+lacked `geo_coverage` (found 2026-12-25), its instance list and statistics were
+empty for the whole federation. We omit `version` (shown as the GeoVisio
+version), `email`, `pages`, `defaults` and `visibility`.
 
 ## Registration
 
