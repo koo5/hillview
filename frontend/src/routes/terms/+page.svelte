@@ -31,7 +31,7 @@
 			<div class="document-meta">
 				<div class="meta-item">
 					<Calendar size={16} />
-					<span>Last updated: March 2026</span>
+					<span>Last updated: December 2026</span>
 				</div>
 			</div>
 		</header>
@@ -173,6 +173,11 @@
 				Hillview and its original content, features, and functionality are owned by the
 				Hillview team and are protected by copyright, trademark, and other intellectual
 				property laws.
+			</p>
+			<p>
+				The collection of photos, annotations and related data on Hillview, taken as a whole, may
+				also be protected by database rights, which we reserve. This does not limit the
+				<a href="/licensing">licenses of individual photos</a> or the OpenStreetMap mapping grant.
 			</p>
 		</section>
 
