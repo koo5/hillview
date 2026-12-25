@@ -11,8 +11,7 @@
 	import PlaceAttribution from '$lib/components/PlaceAttribution.svelte';
 	import PhotoHead from '$lib/components/PhotoHead.svelte';
 	import { HILLVIEW_BASE_URL } from '$lib/urlUtilsServer';
-	import { app } from '$lib/data.svelte';
-	import { annotationsFromBodies, buildAnnotationSummary, titleUsesPlace } from '$lib/photoDisplay';
+	import { annotationTeaser, titleUsesPlace } from '$lib/photoDisplay';
 
 	interface BestOfPhoto {
 		id: string;
@@ -35,12 +34,14 @@
 		annotations?: string[];
 	}
 
-	// One line naming what each panorama shows — this page is the index of
-	// views, so the labels are its real content (for readers and crawlers
-	// alike; the count alone carries none of it). Longer budget than the meta
-	// description: grid cards have the room.
-	function photoSummary(photo: BestOfPhoto): string {
-		return buildAnnotationSummary(annotationsFromBodies(photo.annotations), 220);
+	// A taste of what each panorama names; the rest is on its own page, which the
+	// link after it says. Counted off annotation_count, not the bodies: the
+	// server-rendered batch carries only the teaser's labels.
+	function moreLabel(photo: BestOfPhoto, shown: number): string {
+		const rest = photo.annotation_count - shown;
+		if (rest <= 0) return '';
+		const noun = `annotation${rest === 1 ? '' : 's'}`;
+		return shown ? `+${rest} more ${noun}` : `${rest} ${noun}`;
 	}
 
 	export let data:
@@ -178,31 +179,24 @@
 			<p>Photos will appear here as they receive ratings and annotations.</p>
 		</div>
 	{:else}
-		<!-- Above the grid, not below it: this list lazy-loads, so a credit at the
-		     bottom retreats every time the reader reaches it and is never seen. -->
-		{#if placeTitledCount}
-			<PlaceAttribution
-				label={placeTitledCount === photos.length ? 'Place names' : 'Some place names'}
-			/>
-		{/if}
-
 		<div class="photo-grid" data-testid="bestof-photo-grid">
 			{#each photos as photo}
+				{@const teaser = annotationTeaser(photo.annotations)}
+				{@const more = moreLabel(photo, teaser.length)}
 				<div class="photo-card" data-testid="bestof-photo-card">
 					<PhotoItem
 						{photo}
 						variant="thumbnail"
 						preferTitle={true}
 					/>
-					{#if photoSummary(photo)}
+					{#if teaser.length || more}
 						<p class="annotation-summary" data-testid="bestof-annotation-summary">
-							{photoSummary(photo)}
+							{teaser.join(', ')}
+							{#if more}
+								<a href={`/photo/hillview-${photo.id}`} data-testid="bestof-more-annotations">{more}</a>
+							{/if}
 						</p>
 					{/if}
-					<div class="photo-score" data-testid="bestof-photo-stats">
-						{photo.annotation_count} annotation{photo.annotation_count === 1 ? '' : 's'}{#if $app.debug_enabled}
-							· Score: {photo.score}{/if}
-					</div>
 				</div>
 			{/each}
 		</div>
@@ -232,6 +226,12 @@
 			</nav>
 		{/if}
 
+		{#if placeTitledCount}
+			<PlaceAttribution
+				floating
+				label={placeTitledCount === photos.length ? 'Place names' : 'Some place names'}
+			/>
+		{/if}
 	{/if}
 </StandardBody>
 
@@ -314,17 +314,19 @@
 
 	.annotation-summary {
 		margin: 0;
-		padding: 0.4rem 0.6rem 0;
+		padding: 0.4rem 0.6rem 0.6rem;
 		font-size: 0.85rem;
 		color: #444;
 	}
 
-	.photo-score {
-		text-align: center;
-		padding: 0.4rem;
-		font-size: 0.85rem;
-		color: #6c757d;
-		font-weight: 500;
+	.annotation-summary a {
+		color: #1565c0;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+
+	.annotation-summary a:hover {
+		text-decoration: underline;
 	}
 
 	@media (max-width: 768px) {

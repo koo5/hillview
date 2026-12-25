@@ -3,6 +3,8 @@ import {
 	displayTitle,
 	buildHeadTitle,
 	buildHeadDescription,
+	annotationTeaser,
+	annotationsFromBodies,
 	buildAnnotationSummary,
 	titleUsesPlace,
 	headTitleUsesPlace,
@@ -283,7 +285,7 @@ describe('buildAnnotationSummary', () => {
 		expect(buildAnnotationSummary(anns, 150, { counted: true })).toBe('4 labeled landmarks: Petřín, Vyšehrad, Žižkov, Ládví');
 		// the prefix ("4 labeled landmarks: " = 21) comes out of the budget
 		expect(buildAnnotationSummary(anns, 21 + 18, { counted: true })).toBe('4 labeled landmarks: Petřín, Vyšehrad, …');
-		// uncounted (the /bestof cards) is unchanged
+		// uncounted
 		expect(buildAnnotationSummary(anns, 18)).toBe('Petřín, Vyšehrad +2');
 	});
 
@@ -333,6 +335,44 @@ describe('buildAnnotationSummary', () => {
 	it('is empty for no usable labels', () => {
 		expect(buildAnnotationSummary([])).toBe('');
 		expect(buildAnnotationSummary([ann(null), ann('?')])).toBe('');
+	});
+});
+
+describe('annotationTeaser', () => {
+	const many = [
+		'?',
+		'id=vcelka',
+		...Array.from({ length: 30 }, (_, i) => `Landmark number ${i}`),
+		'Petřín|https://cs.wikipedia.org/wiki/X'
+	];
+
+	it('is a short list, linked labels first, without id= labels', () => {
+		const teaser = annotationTeaser(many);
+		expect(teaser[0]).toBe('Petřín');
+		expect(teaser.join(', ').length).toBeLessThanOrEqual(90);
+		expect(teaser).not.toContain('id=vcelka');
+	});
+
+	it('gives the same list for its own output', () => {
+		const teaser = annotationTeaser(many);
+		expect(annotationTeaser(teaser)).toEqual(teaser);
+	});
+
+	it('keeps uncertain labels', () => {
+		expect(annotationTeaser(['kojetice?'])).toEqual(['kojetice?']);
+	});
+
+	it('keeps two over-long labels, so the generated title stays "View from"', () => {
+		const bodies = ['a'.repeat(100), 'b'.repeat(100), 'c'];
+		const teaser = annotationTeaser(bodies);
+		expect(teaser).toHaveLength(2);
+		const p = photo({ place_name: 'Zlíchov, Praha' });
+		expect(displayTitle(p, annotationsFromBodies(teaser))).toBe(displayTitle(p, annotationsFromBodies(bodies)));
+	});
+
+	it('is empty when no label is usable', () => {
+		expect(annotationTeaser(['?', 'id=x'])).toEqual([]);
+		expect(annotationTeaser(undefined)).toEqual([]);
 	});
 });
 

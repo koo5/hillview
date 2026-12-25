@@ -42,18 +42,28 @@ Disallow: /photo/*/annotations
 # and power citations in ChatGPT/Claude/Perplexity answers.
 #
 # The crawlers below are AI *training* bots. Blocking ClaudeBot/GPTBot does NOT
-# affect the answer engines above. (Training policy TBD — to allow, delete a block.)
+# affect the answer engines above.
+#
+# Those with "Allow: /bestof" may train on that page only: a teaser of each
+# panorama linking to its /photo/ page, whose full annotations stay closed. What
+# /bestof serializes into its HTML counts too — see teaserOnly in its server load.
+# CCBot stays out entirely: Common Crawl republishes what it fetches.
 User-agent: GPTBot
+Allow: /bestof
 Disallow: /
 
 User-agent: CCBot
 Disallow: /
 
+# One switch for Gemini training AND Gemini-app grounding; it does not affect
+# Search or AI Overviews.
 User-agent: Google-Extended
+Allow: /bestof
 Disallow: /
 
 User-agent: anthropic-ai
 Disallow: /
 
 User-agent: ClaudeBot
+Allow: /bestof
 Disallow: /

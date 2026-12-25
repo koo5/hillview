@@ -18,10 +18,16 @@
 	 * callers pass "Some place names". Singular on a photo page.
 	 */
 	export let label: string = 'Place names';
+	/**
+	 * Pin it to the bottom corner of the window, like a map's credit. For a
+	 * lazy-loading list: at the end of one it keeps retreating from the reader,
+	 * and above one it reads as the page's subtitle.
+	 */
+	export let floating = false;
 </script>
 
 <!-- data-nosnippet: a licence credit is never what a page is about -->
-<p class="place-attribution" data-testid="place-attribution" data-nosnippet>
+<p class="place-attribution" class:floating data-testid="place-attribution" data-nosnippet>
 	{label} ©
 	<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"
 		>OpenStreetMap contributors</a
@@ -35,6 +41,18 @@
 		text-align: center;
 		font-size: 0.75rem;
 		color: #9aa2aa;
+	}
+
+	.place-attribution.floating {
+		position: fixed;
+		right: var(--safe-area-inset-right, 0px);
+		bottom: var(--safe-area-inset-bottom, 0px);
+		z-index: 10;
+		padding: 0.15rem 0.4rem;
+		background: rgba(255, 255, 255, 0.85);
+		border-top-left-radius: 4px;
+		font-size: 0.7rem;
+		color: #5f6770;
 	}
 
 	.place-attribution a {

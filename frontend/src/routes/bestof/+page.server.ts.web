@@ -1,6 +1,7 @@
 import type { PageServerLoad } from './$types';
 import { backendInternalUrl } from '$lib/config.server';
 import { parsePageParam } from '$lib/bestofPaging';
+import { annotationTeaser } from '$lib/photoDisplay';
 import { ssrAuthHeaders, viewerIdOf } from '$lib/ssrAuth.server';
 
 // Renditions the grid card reads (PhotoItem's getPhotoUrl). The rest stay out
@@ -15,6 +16,14 @@ function gridSizesOnly<T extends { sizes?: Record<string, unknown> | null }>(pho
 	if (!photo.sizes) return photo;
 	const sizes = Object.fromEntries(Object.entries(photo.sizes).filter(([key]) => GRID_SIZES.includes(key)));
 	return { ...photo, sizes };
+}
+
+// Same serialization, same leak: every annotation body of every listed photo sat
+// in the inline <script>, though a card shows a handful. This page is open to
+// AI training bots and the photo pages are not (static/robots.txt), so only what
+// the card shows may leave here.
+function teaserOnly<T extends { annotations?: string[] | null }>(photo: T): T {
+	return { ...photo, annotations: annotationTeaser(photo.annotations) };
 }
 
 /**
@@ -51,7 +60,7 @@ export const load: PageServerLoad = async ({ fetch, url, locals }) => {
 
 		const data = await response.json();
 		return {
-			photos: (data.photos ?? []).map(gridSizesOnly),
+			photos: (data.photos ?? []).map(gridSizesOnly).map(teaserOnly),
 			has_more: data.has_more ?? false,
 			page: data.page ?? page,
 			viewer_id: viewerIdOf(data)
