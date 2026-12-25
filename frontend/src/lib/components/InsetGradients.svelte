@@ -26,7 +26,7 @@
 		top: 0;
 		left: 0;
 		width: 100%;
-		height: var(--safe-area-inset-bottom, 0px);
+		height: var(--safe-area-inset-top, 0px);
 	}
 
 	.inset-gradient.bottom {
