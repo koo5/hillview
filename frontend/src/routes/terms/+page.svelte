@@ -177,7 +177,8 @@
 			<p>
 				The collection of photos, annotations and related data on Hillview, taken as a whole, may
 				also be protected by database rights, which we reserve. This does not limit the
-				<a href="/licensing">licenses of individual photos</a> or the OpenStreetMap mapping grant.
+				<a href="/licensing">licenses of individual photos</a> or any other permission we explicitly
+				grant, such as the one for OpenStreetMap mapping.
 			</p>
 		</section>
 
