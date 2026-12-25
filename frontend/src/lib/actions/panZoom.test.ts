@@ -219,13 +219,27 @@ describe('panZoom action', () => {
 			action.destroy();
 		}));
 
-		it('keeps ordinary wheel zoom inline', withFakeTimers(() => {
+		it('zooms inline on an ordinary wheel and promotes once it goes quiet', withFakeTimers(() => {
 			const onPinchEnd = vi.fn();
 			const action = createAction({ isEmbedded: true, onPinchEnd });
+			expect(wheel(-100, false).defaultPrevented).toBe(true);
+			expect(lastState.scale).toBeCloseTo(1.2);
+			vi.advanceTimersByTime(100);
 			wheel(-100, false);
-			wheel(-100, false);
+			expect(lastState.scale).toBeCloseTo(1.44);
+			vi.advanceTimersByTime(100);
+			expect(onPinchEnd).not.toHaveBeenCalled();
 			vi.runAllTimers();
-			expect(lastState.scale).toBeCloseTo(1.21);
+			expect(onPinchEnd).toHaveBeenCalledTimes(1);
+			action.destroy();
+		}));
+
+		it('snaps back when an ordinary wheel zooms out below the starting scale', withFakeTimers(() => {
+			const onPinchEnd = vi.fn();
+			const action = createAction({ isEmbedded: true, onPinchEnd });
+			wheel(100, false);
+			vi.runAllTimers();
+			expect(lastState).toEqual({ scale: 1, translateX: 0, translateY: 0 });
 			expect(onPinchEnd).not.toHaveBeenCalled();
 			action.destroy();
 		}));
