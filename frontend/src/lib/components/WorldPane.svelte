@@ -13,7 +13,7 @@
 	import { bearingState, spatialState } from '$lib/mapState';
 	import { userTurn } from '$lib/userTurn';
 	import { userMove } from '$lib/userMove';
-	import { atlasChannels, atlasUrl, authoredModels, earthChannel, earthUrl } from '$lib/world';
+	import { atlasChannels, atlasUrl, authoredModels, earthChannel, earthUrl, splatDrawing, worldObjects } from '$lib/world';
 	import { constructWorldShareUrl, parseWorldViewParams } from '$lib/worldViewUrl';
 	import { worldMoving, worldView } from '$lib/worldViewState';
 	import { externalBaseUrl } from '$lib/urlUtils';
@@ -106,6 +106,8 @@
 			atlasUrl={atlasUrl ?? undefined}
 			{atlasChannels}
 			{authoredModels}
+			objects={worldObjects}
+			splatDrawing={worldObjects ? splatDrawing : undefined}
 			{onperf}
 			onmoving={(moving) => worldMoving.set(moving)}
 			{onbenchstart}

@@ -13,3 +13,8 @@ export const atlasChannels: string[] = (import.meta.env.VITE_ATLAS_CHANNELS || '
 /** An optional, versioned release of authored meshes for the 3D world. */
 const authoredModelsManifestUrl = import.meta.env.VITE_AUTHORED_MODELS_MANIFEST_URL?.trim();
 export const authoredModels = authoredModelsManifestUrl ? { manifestUrl: authoredModelsManifestUrl } : null;
+/** An optional, versioned release of single objects (statues, fountains) drawn as splats in the 3D world. */
+const objectsManifestUrl = import.meta.env.VITE_OBJECTS_MANIFEST_URL?.trim();
+export const worldObjects = objectsManifestUrl ? { manifestUrl: objectsManifestUrl } : null;
+/** what draws them, a chunk of its own: fetched when one comes into view */
+export const splatDrawing = async () => (await import('$world/atlasSplatRenderer')).AtlasSplatRenderer;

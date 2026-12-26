@@ -34,7 +34,7 @@ const config = {
 			$world: '../hillview_common/world'
 		},
 		// Shared components must use this app's Svelte types (Snippet has a unique symbol).
-		// Resolve three, copc and laz-perf to this app's copies too, as vite's resolve.dedupe does at run time.
+		// Resolve three, copc, laz-perf and Spark to this app's copies too, as vite's resolve.dedupe does at run time.
 		typescript: {
 			config: (c) => {
 				c.compilerOptions.paths.svelte = ['../node_modules/svelte'];
@@ -42,6 +42,7 @@ const config = {
 				c.compilerOptions.paths['three/addons/*'] = ['../node_modules/@types/three/examples/jsm/*'];
 				c.compilerOptions.paths.copc = ['../node_modules/copc'];
 				c.compilerOptions.paths['laz-perf'] = ['../node_modules/laz-perf'];
+				c.compilerOptions.paths['@sparkjsdev/spark'] = ['../node_modules/@sparkjsdev/spark'];
 			}
 		},
 
