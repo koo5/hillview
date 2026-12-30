@@ -2,6 +2,7 @@
 	import { browser } from '$app/environment';
 	import { page } from '$app/stores';
 	import { HILLVIEW_BASE_URL } from '$lib/urlUtilsServer';
+	import { isDuplicateMapPhotoUrl } from '$lib/seo';
 	import ShareHead from '$lib/components/ShareHead.svelte';
 	import JsonLd from '$lib/components/JsonLd.svelte';
 	import {
@@ -28,6 +29,11 @@
 	// helpers, same PublicPhoto shape). Otherwise fall back to the site card.
 	$: photo = data?.photo ?? null;
 	$: annotations = data?.annotations ?? [];
+
+	// Decided once, from the URL the page was opened with: the map rewrites its
+	// own URL as it runs, and a crawler that executes it must not see the answer
+	// change.
+	const noindex = isDuplicateMapPhotoUrl($page.url);
 
 	// Site-level identity for search engines: Organization (brand + logo, linked
 	// to the Play listing via sameAs) and WebSite. Emitted on the homepage — the
@@ -56,7 +62,7 @@
 	};
 </script>
 
-<ShareHead {photo} {annotations} url={$page.url.href} />
+<ShareHead {photo} {annotations} url={$page.url.href} {noindex} />
 
 <JsonLd data={siteJsonLd} />
 

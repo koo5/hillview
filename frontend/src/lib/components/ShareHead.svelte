@@ -14,6 +14,7 @@
 	export let photo: PublicPhoto | null = null;
 	export let annotations: PhotoAnnotation[] = [];
 	export let url: string;
+	export let noindex: boolean = false;
 
 	$: photoImage = photo ? pickOgImage(photo) : null;
 	$: image = photoImage?.url ? photoImage : {
@@ -31,6 +32,7 @@
 	ogImage={image}
 	latitude={photo?.latitude ?? null}
 	longitude={photo?.longitude ?? null}
+	{noindex}
 	canonicalUrl={photo
 		? `${HILLVIEW_BASE_URL}/photo/${encodeURIComponent(photo.uid)}`
 		: `${HILLVIEW_BASE_URL}/`}

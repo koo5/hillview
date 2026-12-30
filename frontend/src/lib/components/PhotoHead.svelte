@@ -7,6 +7,9 @@
 	export let latitude: number | null = null;
 	export let longitude: number | null = null;
 	export let canonicalUrl: string | null = null;
+	// Keep this URL out of search results. Replaces the canonical link: the two
+	// together tell a crawler contradictory things about the page.
+	export let noindex: boolean = false;
 
 	// General site pages already supply a canonical URL. It is also the OG
 	// identity unless a share URL (including its view state) overrides it.
@@ -18,7 +21,7 @@
 	<meta name="description" content={description} />
 	<!-- Lets Google show a large image preview / result thumbnail; without it
 	     previews are capped small. Not an indexing directive. -->
-	<meta name="robots" content="max-image-preview:large" />
+	<meta name="robots" content={noindex ? 'noindex' : 'max-image-preview:large'} />
 
 	<meta property="og:title" content={title} />
 	<meta property="og:description" content={description} />
@@ -50,7 +53,7 @@
 		<meta property="place:location:longitude" content={longitude.toString()} />
 	{/if}
 
-	{#if canonicalUrl}
+	{#if canonicalUrl && !noindex}
 		<link rel="canonical" href={canonicalUrl} />
 	{/if}
 </svelte:head>
