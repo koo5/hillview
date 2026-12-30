@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { trackLoad } from '$lib/pageLoading';
 	import { createSsrBackedLoad } from '$lib/ssrBackedLoad';
@@ -74,7 +75,7 @@
 				annotations?: PhotoAnnotation[];
 				licenseHistory?: PhotoLicenseChange[];
 				outflowHistory?: PhotoLicenseChange[];
-				nearby?: NearbyPhoto[];
+				nearby?: NearbyPhoto[] | null;
 				viewer_id?: string | null;
 		  }
 		| undefined = undefined;
@@ -114,6 +115,11 @@
 	// "Best photos around" — from the server batch like the licence trail, and
 	// fetched by loadPhoto where there is none (Tauri, SPA navigation).
 	let nearby: NearbyPhoto[] = data?.nearby ?? [];
+	// null: the server gave up waiting for it. loadPhoto would bring it, but it is
+	// skipped when the rest of the server's batch is already this visitor's own.
+	onMount(() => {
+		if (data?.photo && data.nearby === null) loadNearby(data.photo.id);
+	});
 
 	$: photoUid = $page.params.uid;
 	$: isAuthenticated = $auth.is_authenticated;
