@@ -42,6 +42,10 @@ def page_offset(page: Optional[int]) -> int:
 	return (int(page) - 1) * BESTOF_PAGE_SIZE
 
 
+# Narrowest photo whose resolution bonus in ranking_terms is above zero.
+RESOLUTION_BONUS_MIN_WIDTH = 20000
+
+
 def ranking_terms():
 	"""The score's building blocks: (thumbs_up_sub, annotation_sub, score_raw).
 
@@ -68,7 +72,8 @@ def ranking_terms():
 	# Subquery: effective annotation count (from annotation controller)
 	annotation_sub = effective_annotation_count_subquery()
 
-	# Resolution bonus: floor(max(0, width - 10000) / 1000)
+	# Resolution bonus: floor(max(0, width - 10000) / 10000), so it starts at
+	# RESOLUTION_BONUS_MIN_WIDTH
 	resolution_bonus = func.floor(
 		func.greatest(0, func.coalesce(Photo.width, 0) - 10000) / 10000
 	)
@@ -369,6 +374,18 @@ async def get_best_photos_near(
 	km = 1.0 + distance_m / 1000.0
 	weighted = score_raw / (km * km)
 
+	# Only a photo with a like, an annotation or a resolution bonus can have
+	# score > 0. Say so per row, ahead of the joins: in Prague the box holds
+	# ~68k photos and ~400 of them rank. Postgres can't estimate the box (it
+	# expected 1 row), so it joined the annotation counts by nested loop — 4.4M
+	# comparisons, about a second — and measured a spheroid distance for every
+	# photo on the way.
+	can_rank = or_(
+		Photo.width >= RESOLUTION_BONUS_MIN_WIDTH,
+		Photo.id.in_(select(thumbs_up_sub.c.photo_id)),
+		Photo.id.in_(select(annotation_sub.c.photo_id)),
+	)
+
 	# Rank on narrow columns and fetch the photo rows for the winners only: the
 	# ranking joins every candidate in the radius (~28k in the synthetic city
 	# centre), and carrying whole Photo rows (exif_data and all) through those
@@ -389,6 +406,7 @@ async def get_best_photos_near(
 			Photo.processing_status == 'completed',
 			Photo.geometry.isnot(None),
 			Photo.geometry.op('&&', is_comparison=True)(near_box),
+			can_rank,
 			func.ST_DWithin(cast(Photo.geometry, Geography), cast(anchor, Geography), NEAR_RADIUS_M),
 		)
 		# ranked() ordered by score alone; the strip wants it weighted by distance
