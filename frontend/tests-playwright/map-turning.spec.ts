@@ -47,8 +47,8 @@ test.describe('Map Turning and Rotation Operations', () => {
 
   test('should navigate using left/right turn buttons', async ({ page }) => {
     // Look for photo navigation buttons
-    const leftTurnButton = page.locator('button[title*="left"], button[title*="photo on the left"]');
-    const rightTurnButton = page.locator('button[title*="right"], button[title*="photo on the right"]');
+    const leftTurnButton = page.getByTestId('gallery-nav-left');
+    const rightTurnButton = page.getByTestId('gallery-nav-right');
 
     // Test left turn button if it exists and is enabled
     if (await leftTurnButton.count() > 0) {

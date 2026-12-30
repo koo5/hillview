@@ -154,6 +154,9 @@ export async function openMap(page: any, center: { lat: number; lng: number }, r
  * the timeline is open (so a plain `.click()` never passes Playwright's stability gate).
  * `dispatchEvent` handles both: it only needs the element attached and fires the event
  * straight at it — exactly what the map's delegated handler consumes.
+ *
+ * Don't open the map exactly on the photo first: a click on the front photo's marker when it
+ * is already under the map centre opens the zoom view, which then covers the whole page.
  */
 export async function clickMarker(page: any, id: string) {
 	const marker = page.locator(`.marker-container[data-photo-id="${id}"]`);

@@ -221,9 +221,11 @@ test.describe('Timeline refresh + cursor-follow', () => {
 	test('stepping advances through out-of-range photos without cycling or looping', async ({ page, testUsers }) => {
 		test.setTimeout(180_000);
 		await loginAs(page, 'admin', testUsers.passwords.admin);
-		// Centre on S1; S2 is ~2km away, so it's out of the map's range — the case where
+		// Centre near S1; S2 is ~2km away, so it's out of the map's range — the case where
 		// the cursor-follow used to drag the cursor back into the in-range set and loop.
-		await openMap(page, S1, [idS1]);
+		// ~11m off S1, not on it: clicking the front photo's marker when it is already under
+		// the centre opens the zoom view instead of selecting it.
+		await openMap(page, { lat: S1.lat + 0.0001, lng: S1.lng }, [idS1]);
 
 		await openTimelineAnchoredOn(page, idS1);
 		const status = page.getByTestId('timeline-status');

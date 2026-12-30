@@ -46,7 +46,9 @@ test.describe('Timeline cursor follows swipe / arrow navigation', () => {
 		test.setTimeout(180_000);
 		await loginAs(page, 'test', testUsers.passwords.test);
 		// Face bearing 80 so W1 (bearing 80) is the front photo, hence the walk anchor.
-		await openMap(page, LOC, [idW1, idW2], 80);
+		// Centre ~11m off the photos (still in range): clicking the front photo's marker when it
+		// is already under the centre opens the zoom view instead of selecting it.
+		await openMap(page, { lat: LOC.lat + 0.0001, lng: LOC.lng }, [idW1, idW2], 80);
 
 		// Anchor the walk on W1 (the bearing-80 photo).
 		await openTimelineAnchoredOn(page, idW1);
