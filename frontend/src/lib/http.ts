@@ -26,6 +26,13 @@ export interface HttpOptions extends RequestInit {
    * rendered page.
    */
   quiet?: boolean;
+  /**
+   * Give up on a request the server has not answered in this long. Counted from
+   * when it is sent, not from the call: waiting for a token refresh first does
+   * not use it up. Replaces `signal`; ignored by browsers without
+   * AbortSignal.timeout.
+   */
+  timeoutMs?: number;
 }
 
 export class TokenExpiredError extends Error implements ApiError {
@@ -54,7 +61,11 @@ export class HttpClient {
   }
 
   private async makeRequest(url: string, options: HttpOptions = {}): Promise<Response> {
-    const { quiet, ...init } = options;
+    const { quiet, timeoutMs, ...init } = options;
+    const timeout = () => {
+      const signal = timeoutMs ? AbortSignal.timeout?.(timeoutMs) : undefined;
+      return signal ? { signal } : {};
+    };
     const fullUrl = url.startsWith('http') ? url : `${this.baseURL}${url}`;
 
     try {
@@ -72,6 +83,7 @@ export class HttpClient {
 
       const response = await fetch(fullUrl, {
         ...init,
+        ...timeout(),
         headers,
       });
 
@@ -96,6 +108,7 @@ export class HttpClient {
 
             return await fetch(fullUrl, {
               ...init,
+              ...timeout(),
               headers: retryHeaders,
             });
           }

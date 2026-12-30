@@ -10,6 +10,7 @@ import { writable, derived, get } from 'svelte/store';
 import { browser } from '$app/environment';
 import { http } from '$lib/http';
 import { auth } from '$lib/authStore';
+import { createVisiblePoller } from '$lib/visiblePoller';
 
 export interface AdminNotificationCounts {
 	contact_new: number;
@@ -33,12 +34,12 @@ export const isModerator = derived(auth, ($auth) => {
 });
 
 const POLL_INTERVAL_MS = 60_000;
-let timer: ReturnType<typeof setInterval> | null = null;
+const REQUEST_TIMEOUT_MS = 15_000;
 
 export async function refreshAdminNotifications(): Promise<void> {
 	if (!browser || !get(isAdmin)) return;
 	try {
-		const res = await http.get('/admin/notifications');
+		const res = await http.get('/admin/notifications', { timeoutMs: REQUEST_TIMEOUT_MS });
 		if (!res.ok) return; // transient (e.g. 5xx) — keep last known counts
 		const data = await res.json();
 		adminNotifications.set({
@@ -51,30 +52,15 @@ export async function refreshAdminNotifications(): Promise<void> {
 	}
 }
 
-function onWake() {
-	void refreshAdminNotifications();
-}
-
-function startPolling() {
-	if (timer) return;
-	void refreshAdminNotifications();
-	timer = setInterval(refreshAdminNotifications, POLL_INTERVAL_MS);
-	window.addEventListener('focus', onWake);
-	document.addEventListener('visibilitychange', onWake);
-}
+const poller = createVisiblePoller(refreshAdminNotifications, POLL_INTERVAL_MS);
 
 function stopPolling() {
-	if (timer) {
-		clearInterval(timer);
-		timer = null;
-		window.removeEventListener('focus', onWake);
-		document.removeEventListener('visibilitychange', onWake);
-	}
+	poller.stop();
 	adminNotifications.set(EMPTY);
 }
 
 // Start/stop as admin status changes (login, logout, role, cross-tab login). Both
 // helpers are idempotent, so repeated same-value emissions from `auth` are harmless.
 if (browser) {
-	isAdmin.subscribe((admin) => (admin ? startPolling() : stopPolling()));
+	isAdmin.subscribe((admin) => (admin ? poller.start() : stopPolling()));
 }

@@ -6,6 +6,7 @@ import { writable, derived, get } from 'svelte/store';
 import { browser } from '$app/environment';
 import { http } from '$lib/http';
 import { auth } from '$lib/authStore';
+import { createVisiblePoller } from '$lib/visiblePoller';
 
 // Types whose unread rows should not drive the badge.
 export const BADGE_EXCLUDE_TYPE = 'activity_broadcast';
@@ -15,12 +16,12 @@ export const unreadCount = writable<number>(0);
 export const isAuthed = derived(auth, ($auth) => $auth.is_authenticated === true);
 
 const POLL_INTERVAL_MS = 60_000;
-let timer: ReturnType<typeof setInterval> | null = null;
+const REQUEST_TIMEOUT_MS = 15_000;
 
 export async function refreshUnreadCount(): Promise<void> {
 	if (!browser || !get(isAuthed)) return;
 	try {
-		const res = await http.get(`/notifications/unread-count?exclude_type=${BADGE_EXCLUDE_TYPE}`);
+		const res = await http.get(`/notifications/unread-count?exclude_type=${BADGE_EXCLUDE_TYPE}`, { timeoutMs: REQUEST_TIMEOUT_MS });
 		if (!res.ok) return;
 		const data = await res.json();
 		unreadCount.set(data.unread_count ?? 0);
@@ -29,28 +30,13 @@ export async function refreshUnreadCount(): Promise<void> {
 	}
 }
 
-function onWake() {
-	void refreshUnreadCount();
-}
-
-function startPolling() {
-	if (timer) return;
-	void refreshUnreadCount();
-	timer = setInterval(refreshUnreadCount, POLL_INTERVAL_MS);
-	window.addEventListener('focus', onWake);
-	document.addEventListener('visibilitychange', onWake);
-}
+const poller = createVisiblePoller(refreshUnreadCount, POLL_INTERVAL_MS);
 
 function stopPolling() {
-	if (timer) {
-		clearInterval(timer);
-		timer = null;
-		window.removeEventListener('focus', onWake);
-		document.removeEventListener('visibilitychange', onWake);
-	}
+	poller.stop();
 	unreadCount.set(0);
 }
 
 if (browser) {
-	isAuthed.subscribe((authed) => (authed ? startPolling() : stopPolling()));
+	isAuthed.subscribe((authed) => (authed ? poller.start() : stopPolling()));
 }
