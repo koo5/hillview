@@ -6,11 +6,11 @@ show/hide the Admin menu item and poll the notification counts below.
 """
 import logging
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import desc, func, or_, select, tuple_
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 from geoalchemy2.functions import ST_X, ST_Y
@@ -21,7 +21,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '..', '..', 'common'))
 from common.database import get_db
 from common.models import (
 	AnnotationModeration, ContactMessage, FlaggedPhoto, Photo, PhotoAnnotation, PhotoModerationAudit,
-	User, UserModeration, UserRole,
+	ShareLink, User, UserModeration, UserRole,
 )
 from auth import require_admin, require_moderator
 from push_notifications import create_notification_for_user
@@ -87,6 +87,57 @@ async def get_admin_notifications(
 		"flags_open": flags_open,
 		"total": contact_new + flags_open,
 	}
+
+
+@router.get("/share-links")
+async def list_share_links(
+	limit: int = 50,
+	before: Optional[int] = None,
+	sort: Literal["newest", "oldest", "most_visited", "least_visited"] = "newest",
+	search: str = "",
+	visits: Literal["all", "visited", "unvisited"] = "all",
+	current_user: User = Depends(require_admin()),
+	db: AsyncSession = Depends(get_db),
+):
+	"""Search share links, including links whose photo or creator was deleted."""
+	limit = max(1, min(limit, 200))
+	sort_key = ShareLink.visit_count if sort.endswith("_visited") else func.coalesce(
+		ShareLink.created_at, datetime(1970, 1, 1, tzinfo=timezone.utc)
+	)
+	descending = sort in ("newest", "most_visited")
+	# Use the id as a tie-breaker so links with identical counts or dates can span pages.
+	order = (sort_key.desc(), ShareLink.id.desc()) if descending else (sort_key, ShareLink.id)
+	query = (
+		select(
+			ShareLink.id, ShareLink.photo_uid, Photo.title, User.username,
+			ShareLink.created_at, ShareLink.visit_count,
+		)
+		.select_from(ShareLink)
+		.outerjoin(Photo, ShareLink.photo_id == Photo.id)
+		.outerjoin(User, ShareLink.created_by == User.id)
+		.order_by(*order)
+		.limit(limit + 1)
+	)
+	term = search.strip()
+	if term:
+		matches = [
+			ShareLink.photo_uid.icontains(term, autoescape=True),
+			Photo.title.icontains(term, autoescape=True),
+			User.username.icontains(term, autoescape=True),
+		]
+		if term.isascii() and term.isdigit() and len(term) <= 10:
+			matches.append(ShareLink.id == int(term))
+		query = query.where(or_(*matches))
+	if visits == "visited":
+		query = query.where(ShareLink.visit_count > 0)
+	elif visits == "unvisited":
+		query = query.where(ShareLink.visit_count == 0)
+	if before is not None:
+		cursor = select(sort_key, ShareLink.id).where(ShareLink.id == before).scalar_subquery()
+		position = tuple_(sort_key, ShareLink.id)
+		query = query.where(position < cursor if descending else position > cursor)
+	rows = (await db.execute(query)).mappings().all()
+	return {"links": [dict(row) for row in rows[:limit]], "has_more": len(rows) > limit}
 
 
 @router.get("/contact/messages")
