@@ -2,7 +2,7 @@
 	import { browser } from '$app/environment';
 	import { page } from '$app/stores';
 	import { HILLVIEW_BASE_URL } from '$lib/urlUtilsServer';
-	import { isDuplicateMapPhotoUrl } from '$lib/seo';
+	import { isMapPhotoUrl } from '$lib/seo';
 	import ShareHead from '$lib/components/ShareHead.svelte';
 	import JsonLd from '$lib/components/JsonLd.svelte';
 	import {
@@ -32,8 +32,10 @@
 
 	// Decided once, from the URL the page was opened with: the map rewrites its
 	// own URL as it runs, and a crawler that executes it must not see the answer
-	// change.
-	const noindex = isDuplicateMapPhotoUrl($page.url);
+	// change. Not for a visit that began at a share link: a crawler that runs its
+	// script ends up here still reading the page as /shared/…, the address other
+	// sites link to, and noindex would throw those links away.
+	const noindex = isMapPhotoUrl($page.url) && !$page.state.fromShareLink;
 
 	// Site-level identity for search engines: Organization (brand + logo, linked
 	// to the Play listing via sameAs) and WebSite. Emitted on the homepage — the

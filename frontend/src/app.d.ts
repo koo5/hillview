@@ -14,6 +14,10 @@ declare global {
 		}
 		// interface PageData {}
 		// interface PageState {}
+		interface PageState {
+			/** Set by /shared/[slug] when it continues to the map view it names. */
+			fromShareLink?: boolean;
+		}
 		// interface Platform {}
 	}
 

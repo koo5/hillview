@@ -7,8 +7,8 @@
 	export let latitude: number | null = null;
 	export let longitude: number | null = null;
 	export let canonicalUrl: string | null = null;
-	// Keep this URL out of search results. Replaces the canonical link: the two
-	// together tell a crawler contradictory things about the page.
+	// Keep this URL out of search results. The canonical link stays: Google may
+	// then pass links pointing here on to the page it names.
 	export let noindex: boolean = false;
 
 	// General site pages already supply a canonical URL. It is also the OG
@@ -53,7 +53,7 @@
 		<meta property="place:location:longitude" content={longitude.toString()} />
 	{/if}
 
-	{#if canonicalUrl && !noindex}
+	{#if canonicalUrl}
 		<link rel="canonical" href={canonicalUrl} />
 	{/if}
 </svelte:head>

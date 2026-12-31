@@ -20,7 +20,7 @@
 	onMount(async () => {
 		try {
 			if (data?.target) {
-				await goto(data.target, { replaceState: true });
+				await goto(data.target, { replaceState: true, state: { fromShareLink: true } });
 				return;
 			}
 			// params.slug types as string | undefined since the SvelteKit types
@@ -36,7 +36,7 @@
 				return;
 			}
 			const resolved = await response.json();
-			await goto(resolved.target, { replaceState: true });
+			await goto(resolved.target, { replaceState: true, state: { fromShareLink: true } });
 		} catch (e) {
 			console.error('🔗 Failed to resolve share link:', e);
 			error = 'Failed to resolve share link.';
